@@ -13,3 +13,5 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Drummer 3 Core and GGD Modern & Massive 2.
 - In-memory drum remapping with same-family suggestions and per-target
   redirect, mute and keep decisions.
+- Non-destructive quantize and seeded humanize for tracks, clips and note
+  selections, with adjustable strength, swing, triplet and dotted grids.
