@@ -7,8 +7,12 @@ floating window alongside your session.
 ## Drum grid
 
 Focus an instrument track in LUNA. The grid places hits from all its MIDI clips
-on the session timeline. Brighter diamonds indicate higher velocity. Hold the speaker
-icon at the right of a row to audition its note. With the icon focused, hold
+on the session timeline. By default, brighter diamonds indicate higher velocity.
+Turn on **Velocity Colors** to use the velocity lane’s color scale for the
+diamonds. Selected hits then have a white outline. The editor remembers this
+preference locally when browser storage is available.
+
+Hold the speaker icon at the right of a row to audition its note. With the icon focused, hold
 Space or Enter. Release to stop.
 
 Double-click an instrument name to rename it. Press Enter or click away to
@@ -72,9 +76,9 @@ mark selected caps.
 
 Drag a stem up or down to change a hit’s velocity from 1 to 127. Drag a
 selected stem to shift the whole selection, including hits outside the view.
-Each hit stops at its own limit. For hits on the same beat, grab the cap of
-the stem you want, or select the hit in the grid first. The lane follows
-the grid filters, zoom and horizontal scroll.
+Each hit stops at its own limit. Where stems overlap, selected stems take
+priority. To edit a different hit at the same beat, select it in the grid
+first. The lane stays aligned as you zoom, scroll or resize the window.
 
 Release to save the preview in one edit. A click leaves velocities unchanged.
 A manual edit sets a new base velocity even when humanize is active.
@@ -94,8 +98,11 @@ that exact group without editing any notes.
   At ±0, humanize leaves velocity unchanged. **Re-roll seed** changes the
   pattern while keeping both amounts.
 
-Transform sliders save once on release. Zoom updates as you drag. Releasing
-outside a slider ends the drag, and arrow keys allow repeated adjustments.
+Click a slider to jump to a value or drag to adjust it. Zoom updates both
+views immediately. Transform sliders save once on release, even outside
+the slider. If the window loses focus during a drag, the previous value
+returns. Use arrow keys for small steps, Page Up and Page Down for larger
+steps, and Home and End for the limits.
 Cancelling a drag or switching away from the window restores the starting value.
 Use LUNA undo to recall earlier settings. Each reset removes that effect for
 the current scope. With both effects at zero, hits return to their base
@@ -272,7 +279,10 @@ Audition releases go to the track where each note started, even after focus
 changes. Await `adapter.dispose()` to finish releasing all held notes.
 
 The `drum-programmer` storage context keeps the map, canonical notes, settings
-and decisions per track. The adapter matches replacement rows by clip, channel,
+and decisions per track. It stores each update as a JSON string to preserve
+fractional beat values. Existing sessions with object values still open and
+switch to the string format on the next edit.
+The adapter matches replacement rows by clip, channel,
 pitch, timing and velocity because LUNA assigns new row IDs.
 
 Use `setInitialSourceMap(mapId, catalog)` to identify a source without
@@ -299,3 +309,4 @@ mute undo step. Incomplete notes cannot be rewritten.
 | 6 | Linked velocity lane below the grid and transform controls for tracks, clips and selections |
 | 8 | Map picker, local imports, automatic switching and inline unmatched articulation decisions |
 | 10 | Source library confirmation, slider release fixes, live velocity values, colored stems and floating window support |
+| 11 | Session save fixes, group velocity editing, synchronized zoom, custom sliders and optional velocity colors |

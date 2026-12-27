@@ -3,40 +3,64 @@ import { bindSlider } from './slider';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function drag() {
+function setup() {
   const host = new EventTarget();
   vi.stubGlobal('window', host);
-  const input = Object.assign(new EventTarget(), {
-    value: '20',
-    blur: vi.fn(), setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn(),
+  const attributes = new Map<string, string>();
+  const root = Object.assign(new EventTarget(), {
+    tabIndex: -1, focus: vi.fn(), style: { setProperty: vi.fn() },
+    setAttribute: (key: string, value: string) => attributes.set(key, value),
+    getBoundingClientRect: () => ({ left: 10, width: 200 }),
+    hasPointerCapture: () => true, setPointerCapture: vi.fn(), releasePointerCapture: vi.fn(),
   });
-  Object.defineProperty(input, 'valueAsNumber', { get: () => Number(input.value) });
-  const lock = { begin: () => true, end: vi.fn(), commit: vi.fn() };
-  const save = vi.fn();
-  bindSlider(input as unknown as HTMLInputElement, new AbortController().signal, { lock, save });
-  function fire(type: string) {
-    const target = ['pointerdown', 'change'].includes(type) ? input : host;
-    target.dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId: 1 }));
+  const lock = { begin: vi.fn(() => true), end: vi.fn(), commit: vi.fn() };
+  const save = vi.fn(), preview = vi.fn();
+  const slider = bindSlider(root as unknown as HTMLElement, new AbortController().signal, {
+    label: 'Strength', min: 0, max: 100, value: 20, format: v => v + '%', lock, save, preview,
+  });
+  function fire(type: string, clientX = 90, key = '') {
+    const target = ['pointerdown', 'keydown'].includes(type) ? root : host;
+    target.dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId: 1, clientX, key }));
   }
-  fire('pointerdown');
-  input.value = '42';
-  return { input, save, lock, fire };
+  return { slider, root, attributes, save, preview, lock, fire };
 }
 
-it.each(['pointerup', 'mouseup', 'change', 'pointercancel', 'blur'])('ends a slider once on %s', type => {
-  const { input, save, lock, fire } = drag();
+it.each(['pointerup', 'mouseup'])('jumps on press and saves a drag once on window %s', type => {
+  const { fire, save, preview, attributes, lock } = setup();
+  fire('pointerdown');
+  expect(attributes.get('aria-valuetext')).toBe('40%');
+  fire('pointermove', 160);
+  expect(preview.mock.calls).toEqual([[40], [75]]);
+  expect(save).not.toHaveBeenCalled();
   fire(type);
-  fire('change');
+  fire('pointermove', 200);
   fire('mouseup');
-  expect(input.releasePointerCapture).toHaveBeenCalledWith(1);
-  expect(input.blur).toHaveBeenCalledTimes(1);
+  expect(attributes.get('aria-valuenow')).toBe('75');
   expect(lock.end).toHaveBeenCalledTimes(1);
-  const cancelled = type === 'pointercancel' || type === 'blur';
-  expect(save.mock.calls).toEqual(cancelled ? [] : [[42]]);
-  for (const value of ['43', '44']) {
-    input.value = value;
-    fire('change');
-  }
-  expect(save.mock.calls.slice(-2)).toEqual([[43], [44]]);
-  expect(input.blur).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls).toEqual([[75]]);
+});
+
+it.each(['pointercancel', 'blur'])('reverts on %s', type => {
+  const { fire, save, preview, lock } = setup();
+  fire('pointerdown');
+  fire(type);
+  fire('mouseup');
+  expect(preview).toHaveBeenLastCalledWith(20);
+  expect(lock.end).toHaveBeenCalledTimes(1);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it('supports keyboard steps, pages and bounds and ignores input when disabled', () => {
+  const { slider, root, attributes, fire, save, lock } = setup();
+  slider.setDisabled(true);
+  expect(root.tabIndex).toBe(-1);
+  expect(attributes.get('aria-disabled')).toBe('true');
+  fire('pointerdown');
+  fire('keydown', 0, 'End');
+  expect(lock.begin).not.toHaveBeenCalled();
+  slider.setDisabled(false);
+  expect(root.tabIndex).toBe(0);
+  for (const key of ['ArrowLeft', 'ArrowUp', 'PageUp', 'PageDown', 'Home', 'ArrowDown', 'End', 'ArrowRight'])
+    fire('keydown', 0, key);
+  expect(save.mock.calls.flat()).toEqual([19, 20, 30, 20, 0, 100]);
 });
