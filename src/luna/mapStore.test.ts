@@ -22,3 +22,24 @@ it('serializes local imports and reloads validated maps with independent IDs', a
     await client.close();
   }
 });
+
+it('keeps both concurrent imports from separate editors alongside legacy maps', async () => {
+  const mock = new Luna.MockEngine();
+  const legacy = { ...getBuiltInMap('gm'), id: 'legacy', name: 'Legacy' };
+  mock.preferenceFiles.set('drum-programmer-maps', { maps: [legacy] });
+  const first = await Luna.connect({ port_: mock.port() });
+  const second = await Luna.connect({ port_: mock.port() });
+  try {
+    const csv = 'Name,Note,Midi Value\nKick,C1,36';
+    const results = await Promise.all([
+      new MapStore(first).importFile(new File([csv], 'One.csv')),
+      new MapStore(second).importFile(new File([csv], 'Two.csv')),
+    ]);
+    expect(results.map(maps => maps.at(-1)?.name)).toEqual(['One', 'Two']);
+    const loaded = await new MapStore(first).load();
+    expect(loaded.map(map => map.name).sort()).toEqual(['Legacy', 'One', 'Two']);
+    expect(await first.storage.context('drum-programmer-maps').get('maps')).toEqual([legacy]);
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+  }
+});

@@ -37,6 +37,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Prevent simultaneous drum map imports in separate editor pages from overwriting each other.
 - Preserve external LUNA timing and velocity edits under active transforms.
 - Keep scope precedence when clip or note IDs repeat or change order.
 - Release audition notes on their original tracks after focus changes and on disposal.

@@ -6,14 +6,22 @@ export class MapStore {
   private context: Luna.GlobalStorageContext;
   private queue = Promise.resolve();
 
-  constructor(luna: Luna.Client) {
+  constructor(private readonly luna: Luna.Client) {
     this.context = luna.storage.context('drum-programmer-maps');
   }
 
   async load(): Promise<DrumMap[]> {
-    const stored = await this.context.get('maps');
-    if (stored === undefined) return [];
-    if (!Array.isArray(stored)) throw new Error('Invalid drum map catalog');
+    // Reading the legacy key also loads the whole preferences context from disk.
+    const legacy = (await this.context.get('maps')) ?? [];
+    if (!Array.isArray(legacy)) throw new Error('Invalid drum map catalog');
+    const node = await this.luna.raw.get(`/preferences/${this.context.name}`, { properties: true }) as {
+      properties?: Record<string, { value: unknown }>;
+    };
+    const stored = [...legacy];
+    for (const [key, { value }] of Object.entries(node.properties ?? {})) {
+      if (key.startsWith('map:') && value != null) stored.push(value);
+    }
+
     const ids = new Set<string>();
     return stored.map(value => {
       const map = parseDrumMapJson(JSON.stringify(value));
@@ -31,9 +39,9 @@ export class MapStore {
       const map = /\.csv$/i.test(file.name)
         ? parseDrumMapCsv(text, { id, name: file.name.slice(0, -4) })
         : { ...parseDrumMapJson(text), id };
-      maps.push(map);
-      await this.context.set('maps', maps);
-      return maps;
+      await this.context.set(`map:${id}`, map);
+      // The picker uses the last item to name this import.
+      return [...maps, map];
     });
     this.queue = task.then(() => {}, () => {});
     return task;
