@@ -9,3 +9,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - TypeScript editor scaffold for LUNA Builder SDK 3.1.4.
 - Serializable types for canonical notes, transforms and remapping.
 - CSV and JSON drum map parsers with Yamaha pitch validation and alternative notes.
+- Built-in maps and plugin name detection for General MIDI, ML Drums, Superior
+  Drummer 3 Core and GGD Modern & Massive 2.
+- In-memory drum remapping with same-family suggestions and per-target
+  redirect, mute and keep decisions.
