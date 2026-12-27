@@ -4,7 +4,7 @@ import { parseDrumMapCsv, parseDrumMapJson, preferredMidi } from './mapParser';
 const info = { id: 'test', name: 'Test Kit' };
 const header = 'Name,Note,Midi Value';
 
-it('reads BOM, quoted labels, Yamaha endpoints and enharmonic spellings', () => {
+it('reads BOM, quoted labels, MIDI pitch endpoints and enharmonic spellings', () => {
   const csv = [
     '\uFEFF', header, '  ',
     '"Low, ""soft""",C-2,0',
@@ -51,8 +51,8 @@ it.each([
   [header + '\nTap,C3', /line 2/],
   [header + '\nTap,C3,60.5', /line 2.*integer/],
   [header + '\nTap,G#8,128', /line 2.*127/],
-  [header + '\nTap,C4,60', /line 2.*Yamaha/],
-  [header + '\n\nTap,CB3,59', /line 3.*Yamaha/],
+  [header + '\nTap,C4,60', /line 2.*C3 = 60/],
+  [header + '\n\nTap,CB3,59', /line 3.*C3 = 60/],
   [header + '\n"Soft\nhit",C3,60\nTap,C3,60', /line 4.*duplicate/],
   [header + '\r\n"Soft\r\nhit",C3,60\r\n\r\nTap,C3', /line 5.*three fields/],
 ] as const)('reports the CSV line for %s', (input, message) => {

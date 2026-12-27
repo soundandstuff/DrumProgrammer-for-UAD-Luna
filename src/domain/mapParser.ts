@@ -3,7 +3,7 @@ import type { ArticulationId, DrumMap, DrumMapEntry } from './types';
 
 const pitch: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 
-function yamahaMidi(note: string): number | null {
+function noteToMidi(note: string): number | null {
   const match = /^([A-Ga-g])([#b]?)(-?\d)$/.exec(note.trim());
   if (!match) return null;
   const [, letter, accidental, octave] = match;
@@ -22,8 +22,8 @@ function entry(row: unknown, path: string, seen: Set<number>): DrumMapEntry {
   if (typeof midi !== 'number' || !Number.isInteger(midi) || midi < 0 || midi > 127) {
     throw new Error(`${path}.midi: expected an integer from 0 to 127`);
   }
-  if (typeof note !== 'string' || yamahaMidi(note) !== midi) {
-    throw new Error(`${path}.note: expected a Yamaha note matching MIDI ${midi} (C3 = 60)`);
+  if (typeof note !== 'string' || noteToMidi(note) !== midi) {
+    throw new Error(`${path}.note: expected a note matching MIDI ${midi} (C3 = 60)`);
   }
   if (seen.has(midi)) throw new Error(`${path}.midi: duplicate MIDI value ${midi}`);
   seen.add(midi);

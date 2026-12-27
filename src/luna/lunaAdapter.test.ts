@@ -65,16 +65,16 @@ it('restores canonical timing, IDs and velocities after reopening transformed MI
 
 it('previews instrument changes and waits for all choices before one remap transaction', async () => {
   const { engine, mock, client, track, midi } = await setup();
-  mock.setValue(track.effects.byId('instrument')!.path, 'plugin_name', 'ML Drums');
+  mock.setValue(track.effects.byId('instrument')!.path, 'plugin_name', 'Extended Acoustic');
   await mock.settled();
   await client.settled();
-  await vi.waitFor(() => expect(engine.pendingPlan?.targetMapId).toBe('ml-drums'));
-  const groups = await engine.requestMapSwitch(getBuiltInMap('ml-drums')!);
+  await vi.waitFor(() => expect(engine.pendingPlan?.targetMapId).toBe('extended-acoustic'));
+  const groups = await engine.requestMapSwitch(getBuiltInMap('extended-acoustic')!);
   expect(groups).toMatchObject([{ source: { articulationId: null, originalMidi: 120, channel: 9 } }]);
   expect(mock.transactions).toEqual([]);
   expect(midi.notes.items[0].pitch).toBe(42);
   await engine.applyUnmatchedDecisions([{
-    targetMapId: 'ml-drums', source: groups[0].source, decision: { kind: 'mute' },
+    targetMapId: 'extended-acoustic', source: groups[0].source, decision: { kind: 'mute' },
   }]);
   expect(mock.transactions).toEqual(['begin', 'commit']);
   expect(midi.notes.items).toMatchObject([{ pitch: 66, channel: 9 }, { pitch: 120, muted: true }]);
@@ -103,7 +103,7 @@ it('follows focus and ignores the previous instrument after a track switch', asy
   await mock.settled();
   await client.settled();
   await vi.waitFor(() => expect(engine.document.trackId).toBe('other'));
-  mock.setValue(track.effects.byId('instrument')!.path, 'plugin_name', 'ML Drums');
+  mock.setValue(track.effects.byId('instrument')!.path, 'plugin_name', 'Extended Acoustic');
   await mock.settled();
   await client.settled();
   expect(engine.pendingPlan).toBeUndefined();

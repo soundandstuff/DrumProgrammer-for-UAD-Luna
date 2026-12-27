@@ -21,7 +21,7 @@ const gm = drumMap('gm', 'General MIDI', [
   [55, 'Splash 1'], [56, 'Cowbell'], [57, 'Crash 2'], [59, 'Ride 2'],
 ]);
 
-const mlDrums = drumMap('ml-drums', 'ML Drums', [
+const extendedAcoustic = drumMap('extended-acoustic', 'Extended Acoustic', [
   [36, 'Kick'], [37, 'Snare Sidestick'], [38, 'Snare'], [41, 'Floor Tom 2'],
   [42, 'Hi-Hat Closed Edge'], [43, 'Floor Tom 1'], [44, 'Hi-Hat Pedal'],
   [45, 'Rack Tom 3'], [46, 'Hi-Hat Open 4'], [47, 'Rack Tom 2'], [48, 'Rack Tom 1'],
@@ -35,7 +35,7 @@ const mlDrums = drumMap('ml-drums', 'ML Drums', [
   [71, 'Hi-Hat Open 4 Alternative'], [72, 'Cymbal Bell'],
 ]);
 
-const sd3 = drumMap('sd3', 'Superior Drummer 3 Core', [
+const rockCore = drumMap('rock-core', 'Rock Core', [
   [21, 'Hi-Hat Pedal'], [22, 'Hi-Hat Closed Edge'], [23, 'Hi-Hat Pedal Splash'],
   [24, 'Hi-Hat Open 1'], [25, 'Hi-Hat Open 2'], [26, 'Hi-Hat Open 3'],
   [34, 'Kick Open'], [35, 'Kick Alternative'], [36, 'Kick'], [37, 'Snare Sidestick'],
@@ -49,7 +49,7 @@ const sd3 = drumMap('sd3', 'Superior Drummer 3 Core', [
   [62, 'Hi-Hat Tight Edge'], [63, 'Hi-Hat Tight'], [118, 'Ride Choke'],
 ]);
 
-const ggd = drumMap('ggd-mm2', 'GGD Modern & Massive 2', [
+const modernMetal = drumMap('modern-metal', 'Modern Metal', [
   [36, 'Kick'], [37, 'Snare Sidestick'], [38, 'Snare'], [39, 'Snare Off'],
   [42, 'Rack Tom 1'], [43, 'Rack Tom 2'], [44, 'Rack Tom 2 Alternative'],
   [45, 'Floor Tom 1'], [46, 'Floor Tom 1 Alternative'],
@@ -64,21 +64,18 @@ const ggd = drumMap('ggd-mm2', 'GGD Modern & Massive 2', [
   [74, 'China 1'], [75, 'China 1 Choke'], [76, 'Splash 1'], [77, 'Splash 1 Choke'],
 ]);
 
-export const BUILT_IN_MAPS: readonly DrumMap[] = [gm, mlDrums, sd3, ggd];
+export const BUILT_IN_MAPS: readonly DrumMap[] = [gm, extendedAcoustic, rockCore, modernMetal];
 
 export function getBuiltInMap(id: string): DrumMap | undefined {
   return BUILT_IN_MAPS.find(map => map.id === id);
 }
 
-export function detectBuiltInMapForPlugin(pluginName: string): DrumMap | undefined {
-  const name = pluginName.trim().toLowerCase().replace(/\s*\((?:vst3?|au|aax)\)$/, '')
-    .replace(/\s+/g, ' ');
-  switch (name) {
-    case 'general midi': return gm;
-    case 'ml drums':
-    case 'ml drums free': return mlDrums;
-    case 'superior drummer 3': return sd3;
-    case 'ggd modern and massive 2':
-    case 'ggd modern & massive 2': return ggd;
-  }
+export function detectBuiltInMapForPlugin(
+  pluginName: string,
+  patterns: Readonly<Record<string, RegExp>> = {},
+): DrumMap | undefined {
+  const name = pluginName.trim().replace(/\s*\((?:vst3?|au|aax)\)$/i, '').replace(/\s+/g, ' ');
+  const key = name.toLowerCase();
+  return BUILT_IN_MAPS.find(map => map.id === key || map.name.toLowerCase() === key)
+    ?? BUILT_IN_MAPS.find(map => patterns[map.id] && name.search(patterns[map.id]) !== -1);
 }

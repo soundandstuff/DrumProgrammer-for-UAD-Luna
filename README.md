@@ -1,8 +1,8 @@
 # Drum Programmer for UAD LUNA
 
 Drum Programmer is a LUNA editor add-on by soundandstuff for writing drum MIDI
-and moving parts between drum libraries. The grid editor takes inspiration
-from Superior Drummer 3 and targets rock, post-rock, punk, hardcore, prog and metal.
+and moving parts between drum libraries. The grid editor targets rock,
+post-rock, punk, hardcore, prog and metal.
 
 ## Drum grid
 
@@ -108,8 +108,8 @@ values. A parsed map can be serialized with `JSON.stringify` and parsed again.
 }
 ```
 
-- Each MIDI integer from 0 through 127 can appear once. Yamaha note names
-  must match it. C-2 is 0, C3 is 60 and G8 is 127. Use `#` or `b` for accidentals.
+- Each MIDI integer from 0 through 127 can appear once. Note names must
+  match the pitch. C-2 is 0, C3 is 60 and G8 is 127. Use `#` or `b` for accidentals.
 - Original labels and row order survive parsing, including repeated names.
   The parser strips only a final separate `Alternative` from the trimmed label,
   lowercases the base and collapses whitespace to derive `articulationId`.
@@ -120,17 +120,19 @@ values. A parsed map can be serialized with `JSON.stringify` and parsed again.
 ## Built-in maps and remapping
 
 Use `getBuiltInMap(id)` or `detectBuiltInMapForPlugin(name)` in
-`src/domain/builtInMaps.ts`. Detection ignores case and format suffixes such
-as `(VST3)` and `(AU)`. Unknown names return `undefined`.
+`src/domain/builtInMaps.ts`. Detection matches preset IDs and display names,
+ignoring case, extra spaces and format suffixes such as `(VST3)` and `(AU)`.
 
-| Map ID | Recognized plugin names |
+| Map ID | Display name |
 | --- | --- |
 | `gm` | General MIDI |
-| `ml-drums` | ML Drums, ML Drums Free |
-| `sd3` | Superior Drummer 3 |
-| `ggd-mm2` | GGD Modern and Massive 2, GGD Modern & Massive 2 |
+| `extended-acoustic` | Extended Acoustic |
+| `rock-core` | Rock Core |
+| `modern-metal` | Modern Metal |
 
-The SD3 map uses Core defaults. Cymbal assignments depend on the loaded kit.
+For other plugin names, pass regular expressions keyed by preset ID, for example
+`detectBuiltInMapForPlugin(name, { 'rock-core': /^My Kit$/i })`. Unmatched names
+return `undefined`. Cymbal assignments depend on the loaded kit.
 
 Built-in maps share articulation names. Use those names in the `name` field
 of an imported map to match across kits, even when MIDI pitches differ.

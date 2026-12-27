@@ -5,9 +5,9 @@ import { applyRemapDecisions, canonicalizeNotes, planRemap } from './remapper';
 import type { DrumMap, TrackDocument } from './types';
 
 const gm = getBuiltInMap('gm')!;
-const ml = getBuiltInMap('ml-drums')!;
-const sd3 = getBuiltInMap('sd3')!;
-const ggd = getBuiltInMap('ggd-mm2')!;
+const extendedAcoustic = getBuiltInMap('extended-acoustic')!;
+const rockCore = getBuiltInMap('rock-core')!;
+const modernMetal = getBuiltInMap('modern-metal')!;
 
 function notes(map: DrumMap, ...pitches: number[]) {
   return canonicalizeNotes(pitches.map((pitch, i) => ({
@@ -17,20 +17,19 @@ function notes(map: DrumMap, ...pitches: number[]) {
 }
 
 it('round-trips the four built-in maps through the JSON parser', () => {
-  expect(BUILT_IN_MAPS).toEqual([gm, ml, sd3, ggd]);
+  expect(BUILT_IN_MAPS).toEqual([gm, extendedAcoustic, rockCore, modernMetal]);
   for (const map of BUILT_IN_MAPS) {
     expect(parseDrumMapJson(JSON.stringify(map))).toEqual(map);
   }
 });
 
-it('detects supported plugin names and excludes other products and versions', () => {
-  expect(detectBuiltInMapForPlugin('Superior Drummer 3 (VST3)')).toBe(sd3);
-  expect(detectBuiltInMapForPlugin('ml drums')).toBe(ml);
-  expect(detectBuiltInMapForPlugin('ML Drums Free (AU)')).toBe(ml);
-  expect(detectBuiltInMapForPlugin('GGD Modern and Massive 2')).toBe(ggd);
-  expect(detectBuiltInMapForPlugin('GGD Modern & Massive 2')).toBe(ggd);
+it('matches preset names, IDs and custom plugin patterns', () => {
+  expect(detectBuiltInMapForPlugin('Rock Core (VST3)')).toBe(rockCore);
+  expect(detectBuiltInMapForPlugin('extended acoustic')).toBe(extendedAcoustic);
+  expect(detectBuiltInMapForPlugin('modern-metal')).toBe(modernMetal);
   expect(detectBuiltInMapForPlugin('General MIDI')).toBe(gm);
-  for (const name of ['Superior Drummer 2', 'GGD Modern & Massive', 'EZdrummer', 'ML Drums FX']) {
+  expect(detectBuiltInMapForPlugin('My Kit', { 'rock-core': /^My Kit$/ })).toBe(rockCore);
+  for (const name of ['Rock Core 2', 'Modern', 'My Kit', 'Extended Acoustic FX']) {
     expect(detectBuiltInMapForPlugin(name)).toBeUndefined();
   }
 });
@@ -46,8 +45,8 @@ it('preserves the original performance and normalizes alternative triggers', () 
 });
 
 it('assigns exact articulations to primary pitches even when alternatives come first', () => {
-  expect(planRemap(notes(gm, 35, 42, 44, 52, 55), sd3)).toEqual({
-    targetMapId: 'sd3',
+  expect(planRemap(notes(gm, 35, 42, 44, 52, 55), rockCore)).toEqual({
+    targetMapId: 'rock-core',
     assignments: [
       { noteId: 'n0', midi: 36 }, { noteId: 'n1', midi: 61 }, { noteId: 'n2', midi: 21 },
       { noteId: 'n3', midi: 52 }, { noteId: 'n4', midi: 55 },
@@ -58,7 +57,7 @@ it('assigns exact articulations to primary pitches even when alternatives come f
 });
 
 it('reports only used missing articulations and never assigns suggestions', () => {
-  const plan = planRemap(notes(ml, 51, 36, 51, 58), sd3);
+  const plan = planRemap(notes(extendedAcoustic, 51, 36, 51, 58), rockCore);
   expect(plan.assignments).toEqual([{ noteId: 'n1', midi: 36 }]);
   expect(plan.unmatched).toEqual([
     {
@@ -74,11 +73,11 @@ it('suggests nearby positions and preserves cymbal choke intent where possible',
   const suggestions = (from: DrumMap, to: DrumMap, ...pitches: number[]) =>
     planRemap(notes(from, ...pitches), to).unmatched.map(group => group.suggestion?.midi);
 
-  expect(suggestions(ml, ggd, 71, 45)).toEqual([55, 43]); // Open 4 and rack tom 3
-  expect(suggestions(gm, sd3, 45)).toEqual([45]); // Rack tom 3 wins the tie with floor tom 1
-  expect(suggestions(sd3, gm, 63, 23, 40, 59)).toEqual([42, 44, 38, 51]);
-  expect(suggestions(ml, sd3, 63)).toEqual([58]); // Crash 3 choke to crash 2 choke
-  expect(suggestions(sd3, gm, 50, 54, 56, 118)).toEqual([49, 52, 55, 51]);
+  expect(suggestions(extendedAcoustic, modernMetal, 71, 45)).toEqual([55, 43]); // Open 4 and rack tom 3
+  expect(suggestions(gm, rockCore, 45)).toEqual([45]); // Rack tom 3 wins the tie with floor tom 1
+  expect(suggestions(rockCore, gm, 63, 23, 40, 59)).toEqual([42, 44, 38, 51]);
+  expect(suggestions(extendedAcoustic, rockCore, 63)).toEqual([58]); // Crash 3 choke to crash 2 choke
+  expect(suggestions(rockCore, gm, 50, 54, 56, 118)).toEqual([49, 52, 55, 51]);
 });
 
 it('matches imported labels in both directions while preferring exact IDs', () => {
@@ -98,18 +97,18 @@ it('matches imported labels in both directions while preferring exact IDs', () =
     ],
   }));
   const source = notes(imported, 60, 61, 62, 63);
-  expect(planRemap(source, sd3).assignments.map(a => a.midi)).toEqual([38, 38, 48, 50]);
+  expect(planRemap(source, rockCore).assignments.map(a => a.midi)).toEqual([38, 38, 48, 50]);
   expect(planRemap(source, imported).assignments.map(a => a.midi)).toEqual([60, 61, 62, 63]);
-  expect(planRemap(notes(sd3, 38, 48, 50), imported).assignments.map(a => a.midi))
+  expect(planRemap(notes(rockCore, 38, 48, 50), imported).assignments.map(a => a.midi))
     .toEqual([61, 62, 63]);
-  expect(planRemap(notes(imported, 64, 65, 66, 67, 68), sd3).assignments.map(a => a.midi))
+  expect(planRemap(notes(imported, 64, 65, 66, 67, 68), rockCore).assignments.map(a => a.midi))
     .toEqual([22, 63, 25, 51, 54]);
-  expect(planRemap(notes(ml, 58, 72), imported).assignments.map(a => a.midi)).toEqual([69, 70]);
-  expect(planRemap(notes(sd3, 62), imported).unmatched[0].suggestion?.midi).toBe(65);
+  expect(planRemap(notes(extendedAcoustic, 58, 72), imported).assignments.map(a => a.midi)).toEqual([69, 70]);
+  expect(planRemap(notes(rockCore, 62), imported).unmatched[0].suggestion?.midi).toBe(65);
 });
 
 it('applies target-specific decisions and separates unknown pitches by channel', () => {
-  const source = notes(ml, 51, 58, 100, 100, 100, 101);
+  const source = notes(extendedAcoustic, 51, 58, 100, 100, 100, 101);
   source[4].channel = 3;
   const decisions: TrackDocument['decisions'] = [
     { targetMapId: 'gm', source: { articulationId: 'crash 3' }, decision: { kind: 'redirect', midi: 0 } },
@@ -119,7 +118,7 @@ it('applies target-specific decisions and separates unknown pitches by channel',
       decision: { kind: 'keep' },
     },
     {
-      targetMapId: 'sd3', source: { articulationId: null, originalMidi: 101, channel: 9 },
+      targetMapId: 'rock-core', source: { articulationId: null, originalMidi: 101, channel: 9 },
       decision: { kind: 'mute' },
     },
   ];
@@ -138,7 +137,7 @@ it('applies target-specific decisions and separates unknown pitches by channel',
 
 it('rejects invalid redirect pitches', () => {
   for (const midi of [-1, 60.5, 128]) {
-    expect(() => applyRemapDecisions(notes(ml, 58), gm, [
+    expect(() => applyRemapDecisions(notes(extendedAcoustic, 58), gm, [
       { targetMapId: 'gm', source: { articulationId: 'stack' }, decision: { kind: 'redirect', midi } },
     ])).toThrow(RangeError);
   }
