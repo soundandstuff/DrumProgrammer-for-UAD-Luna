@@ -6,6 +6,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Drum map picker with local CSV and JSON imports saved across sessions.
+- Automatic map switching when the focused track changes to a recognized
+  instrument. Review missing articulations inline and redirect, mute or keep
+  their original pitches before saving.
+
 - Linked velocity lane with drag previews for individual hits and selections.
   Manual edits keep the requested velocity while humanize is active.
 - Non-destructive quantize and humanize controls for tracks, clips and

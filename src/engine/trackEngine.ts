@@ -6,6 +6,7 @@ import type {
 
 export interface Document extends TrackDocument {
   map: DrumMap;
+  sourceMapId?: string;
   notes: (CanonicalNote & { userMuted: boolean })[];
 }
 
@@ -43,9 +44,12 @@ export class TrackEngine {
   constructor(private commit?: Commit) {}
 
   get activeMap() { return structuredClone(this.doc?.map); }
+  get sourceMapId() { return this.doc?.sourceMapId; }
   get activeMapId() { return this.doc?.map.id; }
   get document() { return structuredClone(this.doc); }
   get transforms() { return structuredClone(this.doc.transforms); }
+  get saving() { return this.busy; }
+  get pendingMap() { return structuredClone(this.pending?.map); }
   get pendingPlan() { return structuredClone(this.pending?.plan); }
   getRenderedNotes() { return render(this.doc); }
 
@@ -80,7 +84,8 @@ export class TrackEngine {
       return { ...note, userMuted: row.muted === last.muted ? base.userMuted : row.muted };
     });
     this.doc = {
-      version: 1, trackId, map: structuredClone(map), targetMapId: null, transforms: [], decisions: [],
+      version: 1, trackId, map: structuredClone(map), sourceMapId: map.id,
+      targetMapId: null, transforms: [], decisions: [],
       ...previous, notes: next,
     };
     if (!previous || saved) this.pending = undefined;
@@ -94,13 +99,14 @@ export class TrackEngine {
     const rendered = render(next);
     this.busy = true;
     try {
+      if (patch.map) this.notify();
       await this.commit?.(label, next, rendered);
       this.doc = next;
       if (patch.map) this.pending = undefined;
     } finally {
       this.busy = false;
+      this.notify();
     }
-    this.notify();
   }
 
   moveNotes(noteIds: string[], deltaBeats: number) {
@@ -150,14 +156,17 @@ export class TrackEngine {
   }
 
   preview(map?: DrumMap, decisions = this.doc.decisions) {
-    if (this.busy) throw new Error('Edit in progress');
+    if (map && this.busy) throw new Error('Edit in progress');
     if (!map) {
       this.pending = undefined;
       this.notify();
       return [];
     }
-    const plan = applyRemapDecisions(this.doc.notes, map, decisions);
-    this.pending = { map: structuredClone(map), decisions, plan };
+    return this.showPlan(map, decisions, applyRemapDecisions(this.doc.notes, map, decisions));
+  }
+
+  private showPlan(map: DrumMap, decisions: Decisions, plan: RemapPlan) {
+    this.pending = plan.unmatched.length ? { map: structuredClone(map), decisions, plan } : undefined;
     this.notify();
     return structuredClone(plan.unmatched);
   }
@@ -169,11 +178,14 @@ export class TrackEngine {
   }
 
   async applyUnmatchedDecisions(choices: Decisions) {
+    if (this.busy) throw new Error('Edit in progress');
     if (!this.pending) throw new Error('No pending map switch');
     const { map, decisions } = this.pending;
     const all = [...decisions, ...structuredClone(choices)];
-    const groups = this.preview(map, all);
-    if (!groups.length) await this.edit('Switch map', { map, targetMapId: map.id, decisions: all });
-    return groups;
+    const plan = applyRemapDecisions(this.doc.notes, map, all);
+    if (plan.unmatched.length) return this.showPlan(map, all, plan);
+    // Keep the original unresolved rows available until Apply succeeds.
+    await this.edit('Switch map', { map, targetMapId: map.id, decisions: all });
+    return [];
   }
 }

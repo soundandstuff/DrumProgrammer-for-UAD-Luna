@@ -1,4 +1,5 @@
 import { LunaAdapter } from './luna/lunaAdapter';
+import { MapStore } from './luna/mapStore';
 import { mountGrid } from './ui/drumGrid';
 import './ui/styles.css';
 
@@ -23,7 +24,7 @@ async function connect(): Promise<void> {
     session.onDispose(dispose);
     window.addEventListener('pagehide', dispose);
     await adapter.start();
-    if (!disposed) unmount = mountGrid(adapter, status);
+    if (!disposed) unmount = mountGrid(adapter, status, new MapStore(luna));
   } catch (error) {
     status.textContent = error instanceof Luna.NotRunning ? 'Start LUNA and reload.' : String(error);
   }

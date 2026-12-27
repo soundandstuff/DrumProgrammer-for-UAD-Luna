@@ -3,7 +3,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { LunaAdapter } from './lunaAdapter';
 
-async function setup() {
+async function setup(pitches = [42, 120]) {
   vi.stubGlobal('Luna', Luna);
   const mock = new Luna.MockEngine({ holdBatchPushes: true });
   mock.addSession('s', { name: 'Demo', tracks: [] });
@@ -16,7 +16,7 @@ async function setup() {
   const lane = session.playlistFor(track)!;
   await lane.clips.load();
   const clip = lane.clips.items[0];
-  await clip.addNotes([42, 120].map((pitch, i) => ({
+  await clip.addNotes(pitches.map((pitch, i) => ({
     pitch, tick: Luna.TICKS_PER_BEAT * (i + 0.3), lengthTicks: 1000, velocity: 83, channel: 9,
   })));
   await clip.midi.ready();
@@ -63,13 +63,37 @@ it('restores canonical timing, IDs and velocities after reopening transformed MI
   }
 });
 
+it('defers a matching instrument switch during a save and commits it once', async () => {
+  const { engine, mock, track, midi } = await setup([42]);
+  const save = engine.setVelocities([{ id: engine.document.notes[0].id, velocity: 95 }]);
+  mock.setValue(track.effects.byId('instrument')!.path, 'plugin_name', 'ML Drums');
+  await save;
+  await vi.waitFor(() => expect(engine.activeMapId).toBe('ml-drums'));
+  expect(midi.notes.items).toMatchObject([{ pitch: 66, velocity: 95 }]);
+  expect(mock.transactions).toEqual(['begin', 'commit', 'begin', 'commit']);
+});
+
+it('restores the source map on first-switch undo without following the still-loaded plugin', async () => {
+  const { engine, mock, session, track, midi } = await setup([42]);
+  const original = mock.value(midi.path, 'row_data');
+  mock.setValue(track.effects.byId('instrument')!.path, 'plugin_name', 'ML Drums');
+  await vi.waitFor(() => expect(engine.activeMapId).toBe('ml-drums'));
+  mock.setValue(midi.path, 'row_data', original);
+  await session.storage.context('drum-programmer').remove('kit', 'state');
+  mock.setValue(session.path, 'undo_uid', 'previous');
+  await vi.waitFor(() => expect(engine.activeMapId).toBe('gm'));
+  expect(engine.pendingPlan).toBeUndefined();
+  expect(engine.document.notes[0].articulationId).toBe('hi-hat closed');
+  expect(mock.transactions).toEqual(['begin', 'commit']);
+});
+
 it('previews instrument changes and waits for all choices before one remap transaction', async () => {
   const { engine, mock, client, track, midi } = await setup();
   mock.setValue(track.effects.byId('instrument')!.path, 'plugin_name', 'ML Drums');
   await mock.settled();
   await client.settled();
   await vi.waitFor(() => expect(engine.pendingPlan?.targetMapId).toBe('ml-drums'));
-  const groups = await engine.requestMapSwitch(getBuiltInMap('ml-drums')!);
+  const groups = engine.pendingPlan!.unmatched;
   expect(groups).toMatchObject([{ source: { articulationId: null, originalMidi: 120, channel: 9 } }]);
   expect(mock.transactions).toEqual([]);
   expect(midi.notes.items[0].pitch).toBe(42);
@@ -98,6 +122,8 @@ it('keeps user mutes through moves and recovers from a failed replacement', asyn
 
 it('follows focus and ignores the previous instrument after a track switch', async () => {
   const { engine, mock, client, track } = await setup();
+  await engine.requestMapSwitch(getBuiltInMap('sd3')!);
+  expect(engine.pendingPlan?.unmatched).toHaveLength(1);
   mock.addTrack('s', 'other', { trackType: 'instrument' });
   mock.selectTrack('s', 'other');
   await mock.settled();
