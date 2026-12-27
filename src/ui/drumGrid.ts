@@ -279,8 +279,14 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     held = undefined;
   }
 
+  let scrollBeforeZoom = 0;
   const zoomSlider = bindSlider(document.getElementById('zoom')!, options.signal, {
     label: 'Zoom', min: 16, max: 384, value: zoom, format: v => v + ' pixels per beat',
+    onDragStart: () => { scrollBeforeZoom = main.scrollLeft; },
+    onCancel: () => {
+      main.scrollLeft = scrollBeforeZoom;
+      draw();
+    },
     preview: nextZoom => {
       const width = Math.max(0, main.clientWidth - labels.offsetWidth);
       const nextScrollLeft = zoomScrollLeft(main.scrollLeft, width, zoom, nextZoom);

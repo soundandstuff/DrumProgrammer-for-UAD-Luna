@@ -56,6 +56,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The grid and saved edits preserve the MIDI timing and pitch of incomplete notes.
+- Humanize Vel displays saved values above ±30.
+- Cancelling a zoom drag restores the original horizontal scroll position.
+
 - Zoom keeps the center beat in view after horizontal scrolling.
 - Notes with missing note-offs or zero length no longer block transforms
   on other hits. Their timing and pitch stay unchanged.

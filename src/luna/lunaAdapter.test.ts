@@ -254,6 +254,17 @@ it('humanizes complete notes without rewriting a note that has no note-off', asy
   expect(notes[2]).toEqual(incomplete);
 });
 
+it('keeps an incomplete hit at its MIDI pitch and tick across remapping and quantizing', async () => {
+  const { engine, midi } = await setup([36], true);
+  const hit = midi.notes.items[1];
+  const map = engine.activeMap;
+  map.id = 'shifted';
+  map.entries.find(entry => entry.midi === hit.pitch)!.midi = 90;
+  await engine.requestMapSwitch(map);
+  await engine.setQuantize({ gridBeats: 1.5, strength: 1, swing: 0 });
+  expect(engine.getRenderedNotes()[1]).toMatchObject({ tick: hit.startTick, pitch: hit.pitch });
+});
+
 it('matches timeline clips by playlist first, then track, excluding the stop boundary', async () => {
   const { adapter, session, track, mock, client } = await setup();
   const lane = session.playlistFor(track)!;

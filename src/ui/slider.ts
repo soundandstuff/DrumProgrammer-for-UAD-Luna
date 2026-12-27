@@ -8,6 +8,8 @@ type SliderOptions = {
   output?: HTMLOutputElement;
   format?: (value: number) => string;
   preview?: (value: number) => void;
+  onDragStart?: () => void;
+  onCancel?: () => void;
   onPreviewEnd?: () => void;
   lock?: EditLock;
   save?: (value: number) => void;
@@ -46,7 +48,10 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
     drag = undefined;
     listeners.abort();
     if (root.hasPointerCapture(pointer)) root.releasePointerCapture(pointer);
-    if (cancelled) update(before);
+    if (cancelled) {
+      update(before);
+      config.onCancel?.();
+    }
     if (cancelled || value === before) config.onPreviewEnd?.();
     lock?.end();
     if (!cancelled && value !== before) config.save?.(value);
@@ -84,6 +89,7 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
     }, options);
     window.addEventListener('blur', e => { if (e.target === window) cancel(); }, options);
     if (root.isConnected) root.setPointerCapture(event.pointerId);
+    config.onDragStart?.();
     move(event);
   }, { signal });
 

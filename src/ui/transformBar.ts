@@ -161,7 +161,7 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     const timing = h.maxOffsetBeats * 1000;
     range('Timing', timing, Math.max(125, Math.ceil(timing)), '‰',
       v => setHumanize({ ...h, maxOffsetBeats: v / 1000 }, scope));
-    range('Humanize Vel', h.maxVelocityChange, 30, '±',
+    range('Humanize Vel', h.maxVelocityChange, Math.max(30, Math.ceil(h.maxVelocityChange)), '±',
       v => setHumanize({ ...h, maxVelocityChange: v }, scope),
       v => previewHumanize?.(v === null ? null : { ...h, maxVelocityChange: v }, scope));
     button(`Re-roll seed (${h.seed})`, () => setHumanize({ ...h, seed: h.seed + 1 }, scope));
