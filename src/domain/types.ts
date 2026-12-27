@@ -71,6 +71,7 @@ export interface TrackDocument {
   version: 1;
   trackId: string;
   targetMapId: string | null;
+  customNames?: Record<string, string>;
   notes: CanonicalNote[];
   transforms: {
     scope: TransformScope;

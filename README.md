@@ -7,8 +7,16 @@ post-rock, punk, hardcore, prog and metal.
 ## Drum grid
 
 Focus an instrument track in LUNA. The grid places hits from all its MIDI clips
-on the session timeline. Brighter diamonds indicate higher velocity. Hold an
-instrument name to audition it.
+on the session timeline. Brighter diamonds indicate higher velocity. Hold the speaker
+icon at the right of a row to audition its note. With the icon focused, hold
+Space or Enter. Release to stop.
+
+Double-click an instrument name to rename it. Press Enter or click away to
+save, or press Escape to cancel. Choose **Reset to default** in the editor or
+use the reset arrow beside a custom name to restore the original label.
+Names are saved per track without changing MIDI. They follow matching
+articulations across maps, with separate names for alternative rows.
+Unmapped rows keep their names by pitch.
 
 By default, only used drum map rows appear. Clear **Hide Unused** to see the
 whole map. Clear **Hide Unmapped** to add pitches outside the map (C3 = 60).
@@ -97,6 +105,11 @@ Vitest runs the domain and MockEngine integration tests without LUNA. The offici
 `add-on-typescript` build emits `dist/main.js` and `dist/main.css`.
 Use `npm run dev` to rebuild on save. With LUNA running, use `npm run serve`
 in another terminal and open <http://localhost:8790/> for a browser preview.
+
+After `npm run build`, run `node tests/instrumentLabels.cjs` to check instrument
+renaming, reset and audition in a browser. The test requires Playwright and
+Chromium. If Playwright is installed elsewhere, set `NODE_PATH` to its parent
+`node_modules` directory. To use system Chrome, set `CHROME_PATH` to its executable.
 
 ### Install in LUNA
 

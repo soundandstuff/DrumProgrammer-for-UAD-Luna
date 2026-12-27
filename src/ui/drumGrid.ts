@@ -5,10 +5,11 @@ import type { GridModifier } from '../domain/transform';
 import type { LunaAdapter } from '../luna/lunaAdapter';
 import { mountVelocityLane } from './velocityLane';
 import { mountTransformBar } from './transformBar';
+import { mountInstrumentLabels } from './instrumentLabels';
 import { visibleRows } from './rowFilter';
 import { beatX, dragDelta, hitDiamond, marquee, radius, rowHeight, rowY, xBeat, yRow, type Point } from './gridMath';
 
-type Owner = 'grid' | 'velocity' | 'slider';
+type Owner = 'grid' | 'velocity' | 'slider' | 'rename';
 export type EditLock = {
   begin(owner: Owner): boolean;
   end(): void;
@@ -133,6 +134,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       }
     },
   };
+  const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal);
   const transforms = mountTransformBar(main, lock,
     (config, scope) => adapter.engine.setQuantize(config, scope),
     (config, scope) => adapter.engine.setHumanize(config, scope), options.signal);
@@ -267,13 +269,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const notes = trackId ? adapter.engine.getRenderedNotes() : [];
     const rows = trackId ? visibleRows(map, notes, input('unmapped').checked, input('unused').checked) : [];
     const indices = new Map(rows.map(({ pitch }, i) => [pitch, i]));
-    while (labels.childElementCount > rows.length) labels.lastChild!.remove();
-    rows.forEach(({ name, pitch }, i) => {
-      const button = labels.children[i] ?? labels.appendChild(document.createElement('button'));
-      if (button.textContent !== name) button.textContent = name;
-      button.setAttribute('title', name);
-      button.setAttribute('data-pitch', String(pitch));
-    });
+    updateLabels(trackId, rows);
     const offsets = adapter.clipOffsets;
     hits = [];
     end = 0;
@@ -299,19 +295,25 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   labels.addEventListener('keydown', event => {
     if (!(event.target instanceof HTMLButtonElement) || event.isComposing) return;
     if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.stopPropagation();
+    if (!event.target.matches('.speaker')) return;
     event.preventDefault();
     if (!held && !event.repeat) void audition(event.target, -1).catch(report);
   }, options);
   labels.addEventListener('keyup', event => {
-    if (held?.pointer === -1 && (event.key === ' ' || event.key === 'Enter')) release();
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.stopPropagation();
+    if (held?.pointer === -1) release();
   }, options);
   labels.addEventListener('focusout', () => {
     if (held?.pointer === -1) release();
   }, options);
   labels.addEventListener('pointerdown', event => {
-    if (!(event.target instanceof HTMLButtonElement) || event.button !== 0 || held) return;
-    event.target.setPointerCapture(event.pointerId);
-    void audition(event.target, event.pointerId).catch(report);
+    const speaker = event.target instanceof Element && event.target.closest<HTMLButtonElement>('.speaker');
+    if (!speaker || event.button !== 0 || held) return;
+    event.stopPropagation();
+    speaker.setPointerCapture(event.pointerId);
+    void audition(speaker, event.pointerId).catch(report);
   }, options);
 
   function point(event: PointerEvent) {

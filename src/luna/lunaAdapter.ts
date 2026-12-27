@@ -222,7 +222,7 @@ export class LunaAdapter {
     }
   }
 
-  private async commit(label: string, doc: Document, notes: ClipNote[]) {
+  private async commit(label: string, doc: Document, notes: ClipNote[] | null) {
     const before = read(this.clips);
     const current = midiClips(this.playlists(this.track));
     const prior = this.store.value<Saved>(doc.trackId, 'state').value;
@@ -232,12 +232,12 @@ export class LunaAdapter {
       throw new Error('Track changed, retry the edit');
     const revision = crypto.randomUUID();
     const ids = { ...this.ids };
-    const target = new Map(notes.map(n => [n.id, n]));
+    const target = new Map(notes?.map(n => [n.id, n]));
     const touched = new Set<Luna.Clip>();
     this.writing = true;
     try {
       await this.session.transaction('Drum Programmer: ' + label, async () => {
-        for (const clip of this.clips) {
+        for (const clip of notes ? this.clips : []) {
           const remove: Luna.Note[] = [], add: Luna.ClipNote[] = [];
           const velocities: { note: Luna.Note; velocity: number }[] = [];
           const mute: Luna.Note[] = [], unmute: Luna.Note[] = [];
@@ -270,6 +270,10 @@ export class LunaAdapter {
       await this.session.client.settled();
       const stored = this.store.value<Saved>(doc.trackId, 'state').value;
       if (stored?.revision !== revision) throw new Error('Document was not saved');
+      if (!notes) {
+        this.revision = revision;
+        return;
+      }
       const rows = read(this.clips);
       const bound = bind(rows, ids, notes);
       if (rows.length !== notes.length || rows.some(r => {

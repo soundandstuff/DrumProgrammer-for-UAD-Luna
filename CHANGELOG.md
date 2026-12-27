@@ -6,6 +6,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Double-click an instrument name to rename it for the current track.
+  Choose **Reset to default** to restore the original name.
+- Hold the speaker icon beside a name to audition the note. Clicking the
+  name itself is silent.
+
 - Drum map picker with local CSV and JSON imports saved across sessions.
 - Automatic map switching when the focused track changes to a recognized
   instrument. Review missing articulations inline and redirect, mute or keep
