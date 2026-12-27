@@ -5,6 +5,7 @@ import type { MapStore } from '../luna/mapStore';
 import { mountRemapPanel } from './remapPanel';
 import type { GridModifier } from '../domain/transform';
 import type { LunaAdapter } from '../luna/lunaAdapter';
+import { velocityColor } from './velocityMath';
 import { mountVelocityLane } from './velocityLane';
 import { mountTransformBar } from './transformBar';
 import { mountInstrumentLabels } from './instrumentLabels';
@@ -38,7 +39,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const extent = document.getElementById('extent')!;
   const head = document.getElementById('playhead')!;
   const input = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!;
-  const zoom = input('zoom');
+  let zoom = 96;
+  const colors = input('velocity-colors');
+  const colorsKey = 'drum-programmer.velocity-colors';
+  try { colors.checked = localStorage.getItem(colorsKey) === 'true'; } catch {}
   const division = document.querySelector<HTMLSelectElement>('#division')!;
   const modifier = document.querySelector<HTMLSelectElement>('#modifier')!;
   const controller = new AbortController();
@@ -122,7 +126,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function updateLock() {
-    transforms.bar.disabled = engine.saving || (!!owner && owner !== 'slider');
+    transforms.setDisabled(engine.saving || (!!owner && owner !== 'slider'));
     source.disabled = picker.disabled = remap.panel.disabled = blocking();
   }
 
@@ -130,10 +134,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     begin(source) {
       if (blocking()) return false;
       // Hit-test the lane against the latest viewport and selection.
-      if (source === 'velocity' && frame) {
-        cancelAnimationFrame(frame);
-        draw();
-      }
+      if (source === 'velocity' && frame) draw();
       owner = source;
       updateLock();
       return true;
@@ -168,7 +169,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const remap = mountRemapPanel(main,
     choices => lock.commit(() => engine.applyUnmatchedDecisions(choices)),
     () => { if (!blocking()) engine.preview(); }, options.signal);
-  const velocityLane = mountVelocityLane(main, lock,
+  const velocityLane = mountVelocityLane(main, canvas, lock,
     () => hits.filter(hit => selected.has(hit.id)),
     updates => adapter.engine.setVelocities(updates), options.signal);
 
@@ -185,8 +186,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     if (!options.signal.aborted) status.textContent = String(error);
   }
 
-  const x = (beat: number) => beatX(beat, zoom.valueAsNumber);
-  const beat = (pixel: number) => xBeat(pixel, zoom.valueAsNumber);
+  const x = (beat: number) => beatX(beat, zoom);
+  const beat = (pixel: number) => xBeat(pixel, zoom);
   const center = (hit: Hit) => ({ x: x(hit.beat), y: rowY(hit.row) });
   const lines = (start: number, stop: number) => adapter.gridLines(start, stop,
     division.value as '1_4' | '1_8' | '1_16' | '1_32' | '1_64', modifier.value as GridModifier);
@@ -198,6 +199,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function draw() {
+    if (frame) cancelAnimationFrame(frame);
     frame = 0;
     const width = main.clientWidth - labels.offsetWidth, height = main.clientHeight;
     if (width <= 0 || !height) return;
@@ -210,7 +212,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     ctx.resetTransform();
     ctx.clearRect(0, 0, w, h);
     position();
-    if (!trackId) return velocityLane.draw(width, []);
+    if (!trackId) return velocityLane.draw(width, [], false);
     const left = main.scrollLeft, top = main.scrollTop;
     ctx.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
     const start = beat(left), stop = beat(left + width);
@@ -233,15 +235,23 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       if (px < left - radius || px > left + width + radius) continue;
       stems.push({ id: hit.id, velocity: hit.velocity, active, x: px - left });
       if (py < top - radius || py > top + height + radius) continue;
-      ctx.fillStyle = active ? '#FFBB00' : `rgba(229,245,255,${0.3 + hit.velocity / 182})`;
+      ctx.fillStyle = colors.checked ? velocityColor(hit.velocity)
+        : active ? '#FFBB00' : `rgba(229,245,255,${0.3 + hit.velocity / 182})`;
       ctx.beginPath();
       ctx.moveTo(px, py - radius);
       ctx.lineTo(px + radius, py);
       ctx.lineTo(px, py + radius);
       ctx.lineTo(px - radius, py);
+      ctx.closePath();
       ctx.fill();
+      if (colors.checked && active) {
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
     }
-    velocityLane.draw(width, stems);
+    velocityLane.draw(width, stems, selected.size > 0);
     if (gesture?.box) {
       const { x, y, width, height } = gesture.box;
       ctx.strokeStyle = '#FFBB00';
@@ -258,7 +268,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     held = undefined;
   }
 
-  const cancelZoom = bindSlider(zoom, options.signal);
+  const zoomSlider = bindSlider(document.getElementById('zoom')!, options.signal, {
+    label: 'Zoom', min: 16, max: 384, value: zoom, format: v => v + ' pixels per beat',
+    preview: v => { zoom = v; resize(); },
+  });
 
   function cancel() {
     release();
@@ -279,7 +292,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function resize() {
     extent.style.width = labels.offsetWidth + x(end + 4) + 'px';
-    redraw();
+    draw();
   }
 
   function refresh() {
@@ -385,7 +398,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const { anchor, origin, earliest, before } = gesture;
     if (anchor) {
       const dx = p.x - origin.x;
-      const delta = dx / zoom.valueAsNumber;
+      const delta = dx / zoom;
       const target = Math.max(0, anchor.beat + delta);
       const grid = input('snap').checked ? lines(target - 2, target + 2) : [];
       gesture.delta = Math.abs(dx) < 3 ? 0 : dragDelta(anchor.beat, delta, earliest, grid);
@@ -423,10 +436,13 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
   window.addEventListener('resize', resize, options);
   window.addEventListener('blur', cancel, options);
-  document.addEventListener('visibilitychange', cancelZoom, options);
+  document.addEventListener('visibilitychange', zoomSlider.cancel, options);
   document.addEventListener('visibilitychange', cancel, options);
-  main.addEventListener('scroll', redraw, options);
-  zoom.addEventListener('input', resize, options);
+  main.addEventListener('scroll', draw, options);
+  colors.addEventListener('change', () => {
+    try { localStorage.setItem(colorsKey, String(colors.checked)); } catch {}
+    draw();
+  }, options);
   for (const field of [division, modifier]) field.addEventListener('change', redraw, options);
   for (const id of ['unmapped', 'unused']) input(id).addEventListener('change', refresh, options);
   const observer = new ResizeObserver(resize);

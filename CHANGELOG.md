@@ -6,6 +6,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Velocity Colors** applies the velocity lane’s color scale to drum hits and
+  outlines selected diamonds in white. The toolbar remembers the choice locally.
+
 - Source library suggestions ranked by distinct pitch coverage across built-in
   and imported maps. Confirm or dismiss once per track without changing MIDI.
 - Live **Note Vel** values for single hits, selections and velocity drags.
@@ -48,10 +51,17 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Session updates preserve fractional beats as JSON text to avoid the four-second
+  `set field` timeout. Older session data remains readable.
+- Selected velocity stems stay highlighted above unselected hits. Dragging any
+  selected handle previews and saves the group, even when hits share a beat.
+- The velocity lane stays aligned with the grid during zoom, scroll and resize.
+
 - Instrument changes suggest a source until confirmation, preventing premature
   remaps. Previously saved tracks retain their configured maps.
-- Zoom and transform sliders release cleanly on mouse or pointer release,
-  cancellation and window blur. Keyboard adjustments retain focus.
+- Custom Zoom and transform sliders stop on mouse or pointer release in LUNA.
+  Cancellation and window blur restore the starting value. Keyboard controls
+  include arrows, Page Up, Page Down, Home and End.
 - **Humanize Vel** now shows the variation amount with a ± sign.
 
 - Prevent simultaneous drum map imports in separate editor pages from overwriting each other.

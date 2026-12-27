@@ -57,17 +57,23 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
   const controls = bar.querySelector('fieldset')!;
   let view: View;
   let bindings = new AbortController();
-  let cancelSliders: (() => void)[] = [];
+  let sliders: ReturnType<typeof bindSlider>[] = [];
+  const focusable = () => controls.querySelectorAll<HTMLElement>('button, select, [role=slider]');
+
+  function setDisabled(disabled: boolean) {
+    bar.disabled = disabled;
+    sliders.forEach(slider => slider.setDisabled(disabled || controls.disabled));
+  }
 
   // The controls keep the same order across renders. Disabling the bar can
   // blur the active element before the first render of a commit.
   function rememberFocus() {
-    const index = Array.from(controls.elements).indexOf(document.activeElement!);
+    const index = Array.from(focusable()).indexOf(document.activeElement as HTMLElement);
     if (index < 0) return;
     const trackId = view.trackId;
     return () => {
       if (view.trackId === trackId && document.activeElement === document.body) {
-        (controls.elements[index] as HTMLElement)?.focus({ preventScroll: true });
+        focusable()[index]?.focus({ preventScroll: true });
       }
     };
   }
@@ -75,7 +81,7 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
   function render() {
     const restoreFocus = rememberFocus();
     bindings.abort();
-    cancelSliders = [];
+    sliders = [];
     bindings = new AbortController();
     const options = { signal: bindings.signal };
     const clipIds = Array.from(clips.selectedOptions, option => option.value);
@@ -101,21 +107,20 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
       restore?.();
     }
     function range(name: string, value: number, max: number, unit: string, save: (v: number) => Promise<void>) {
-      const label = document.createElement('label');
-      const input = document.createElement('input');
+      const label = document.createElement('div');
+      label.className = 'slider-label';
+      const input = document.createElement('div');
       const output = document.createElement('output');
-      input.type = 'range';
-      input.max = String(Math.max(max, Math.ceil(value)));
-      input.value = String(value);
-      const display = () => {
-        output.textContent = (unit === '±' ? '±' + input.value : input.value + unit);
-        input.setAttribute('aria-valuetext', output.textContent);
-      };
-      display();
-      input.addEventListener('input', display, options);
-      cancelSliders.push(bindSlider(input, options.signal, {
-        lock, save: value => submit(() => save(value)),
-      }));
+      const format = (v: number) => unit === '±' ? '±' + v : v + unit;
+      output.textContent = format(Math.round(value));
+      const slider = bindSlider(input, options.signal, {
+        label: name === 'Strength' ? 'Quantize Strength' : name === 'Timing' ? 'Humanize Timing' : name,
+        min: 0, max: Math.max(max, Math.ceil(value)), value, format, lock,
+        preview: v => { output.textContent = format(v); },
+        save: v => submit(() => save(v)),
+      });
+      slider.setDisabled(controls.disabled || bar.disabled);
+      sliders.push(slider);
       label.append(name, input, output);
       controls.append(label);
     }
@@ -149,7 +154,7 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
   }
 
   function cancel() {
-    cancelSliders.forEach(stop => stop());
+    sliders.forEach(slider => slider.cancel());
   }
 
   function update(next: View) {
@@ -179,5 +184,5 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     bindings.abort();
     bar.remove();
   }
-  return { update, cancel, bar, dispose };
+  return { update, cancel, setDisabled, dispose };
 }

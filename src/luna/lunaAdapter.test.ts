@@ -31,6 +31,25 @@ async function setup(pitches = [42, 120]) {
   return { adapter, engine: adapter.engine, mock, client, session, track, midi: clip.midi };
 }
 
+it('writes session state as JSON on add and set and still opens legacy objects', async () => {
+  const { adapter, session, engine } = await setup([36]);
+  const store = session.storage.context('drum-programmer');
+  const state = store.value<string>('kit', 'state');
+  await engine.setCustomName('articulation:kick', 'First');
+  expect(typeof state.value).toBe('string');
+  const legacy = JSON.parse(state.value!);
+  for (const name of ['Second', 'Third']) {
+    await engine.setCustomName('articulation:kick', name);
+    expect(JSON.parse(state.value!).doc.customNames['articulation:kick']).toBe(name);
+  }
+  await adapter.dispose();
+  await store.set('kit', 'state', legacy);
+  const reopened = new LunaAdapter(session);
+  onTestFinished(() => reopened.dispose());
+  await reopened.start();
+  expect(reopened.engine.document).toEqual(legacy.doc);
+});
+
 it('restores canonical timing, IDs and velocities after reopening transformed MIDI', async () => {
   const { adapter, engine, mock, client, midi } = await setup();
   const original = midi.notes.items;
@@ -212,8 +231,7 @@ it('reopens a reset instrument name without reviving cached overrides or editing
   const { adapter, engine, mock, session, midi } = await setup([36]);
   const original = midi.notes.items[0];
   await engine.setCustomName('articulation:kick', 'Main');
-  const state = session.storage.context('drum-programmer').value('kit', 'state');
-  expect(state.value).toMatchObject({ doc: { customNames: { 'articulation:kick': 'Main' } } });
+  expect(engine.document.customNames).toEqual({ 'articulation:kick': 'Main' });
   await engine.setCustomName('articulation:kick', '');
   await adapter.dispose();
   await mock.settled();

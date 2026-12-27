@@ -7,6 +7,16 @@ type Bindings = Record<string, string>;
 type Saved = { revision: string; doc: Document; ids: Bindings };
 type Row = ReturnType<typeof read>[number];
 
+// Keep fractional beats opaque to LUNA's numeric storage and SDK equality check.
+// Sessions saved before this change contain the object directly.
+function parseSaved(raw: unknown): Saved | undefined {
+  if (raw == null) return undefined;
+  const saved = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Partial<Saved>;
+  if (typeof saved?.revision !== 'string' || !saved.doc || !saved.ids)
+    throw new Error('Invalid Drum Programmer session state');
+  return { revision: saved.revision, doc: saved.doc, ids: saved.ids };
+}
+
 function midiClips(lanes: Luna.Playlist[]) {
   return lanes.flatMap(lane => lane.clips.items.filter(c => c.clipType.value === 'midi'));
 }
@@ -151,8 +161,8 @@ export class LunaAdapter {
     const path = `${this.store.path}/${trackId}`;
     const mirror = this.session.client.store;
     const cell = mirror.cell(path, 'state'), version = cell.version;
-    const reply = await mirror.load(path, { flatvalue: true, commands: false }) as { properties?: { state?: Saved } };
-    if (!reply.properties?.state && cell.version === version) cell.update(undefined);
+    const reply = await mirror.load(path, { flatvalue: true, commands: false }) as { properties?: { state?: unknown } };
+    if (cell.version === version && !parseSaved(reply.properties?.state)) cell.update(undefined);
   }
 
   private async sync(): Promise<void> {
@@ -166,8 +176,9 @@ export class LunaAdapter {
     const switched = this.focusChanged || track !== this.track;
     const undoUid = session.undoUid.value;
     if (track && (switched || undoUid !== this.undoUid)) await this.refreshState(track.id);
-    const state = track && this.store.value<Saved>(track.id, 'state');
-    const saved = state?.value;
+    const state = track && this.store.value<unknown>(track.id, 'state');
+    const raw = state?.value;
+    const saved = parseSaved(raw);
     const restore = switched || saved?.revision !== this.revision;
     if (restore && !switched) {
       await Promise.all(clips.map(c => c.midi.refresh()));
@@ -175,7 +186,7 @@ export class LunaAdapter {
     }
     if (this.disposed || this.writing) return;
     if ((!switched && this.focusChanged) || track !== session.focusedTrack.value || undoUid !== session.undoUid.value ||
-        saved?.revision !== state?.value?.revision) return this.sync();
+        raw !== state?.value) return this.sync();
     this.stops.splice(0).forEach(stop => stop());
     this.stops.push(session.focusedTrack.onChange(this.onFocus), session.undoUid.onChange(this.changed),
       session.playlists.onAnyChange(this.changed, { props: ['trackUid'] }));
@@ -226,7 +237,7 @@ export class LunaAdapter {
   private async commit(label: string, doc: Document, notes: ClipNote[] | null) {
     const before = read(this.clips);
     const current = midiClips(this.playlists(this.track));
-    const prior = this.store.value<Saved>(doc.trackId, 'state').value;
+    const prior = parseSaved(this.store.value<unknown>(doc.trackId, 'state').value);
     if (this.disposed || this.track !== this.session.focusedTrack.value || this.track?.id !== doc.trackId ||
         prior?.revision !== this.revision || current.length !== this.clips.length ||
         current.some((c, i) => c !== this.clips[i]) || JSON.stringify(before) !== this.snapshot)
@@ -265,11 +276,12 @@ export class LunaAdapter {
           if (mute.length) await clip.midi.setMuted(mute, true);
           if (unmute.length) await clip.midi.setMuted(unmute, false);
         }
-        await this.store[prior ? 'set' : 'add'](doc.trackId, 'state', { revision, doc, ids }, { undoable: true });
+        const state = JSON.stringify({ revision, doc, ids });
+        await this.store[prior ? 'set' : 'add'](doc.trackId, 'state', state, { undoable: true });
       });
       await Promise.all(Array.from(touched, c => c.midi.refresh()));
       await this.session.client.settled();
-      const stored = this.store.value<Saved>(doc.trackId, 'state').value;
+      const stored = parseSaved(this.store.value<unknown>(doc.trackId, 'state').value);
       if (stored?.revision !== revision) throw new Error('Document was not saved');
       if (!notes) {
         this.revision = revision;
@@ -302,9 +314,9 @@ export class LunaAdapter {
   private async restore(clips: Set<Luna.Clip>, before: Row[], trackId: string,
                         prior: Saved | undefined, retained: Bindings, target: Map<string, ClipNote>) {
     await this.refreshState(trackId);
-    const stored = this.store.value<Saved>(trackId, 'state').value;
+    const stored = parseSaved(this.store.value<unknown>(trackId, 'state').value);
     if (stored?.revision !== prior?.revision) {
-      if (prior) await this.store.set(trackId, 'state', prior);
+      if (prior) await this.store.set(trackId, 'state', JSON.stringify(prior));
       else await this.store.remove(trackId, 'state');
     }
     for (const clip of clips) {

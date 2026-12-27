@@ -1,54 +1,103 @@
 import type { EditLock } from './drumGrid';
 
-// Zoom is local. Transform sliders also hold the grid lock until release.
-export function bindSlider(input: HTMLInputElement, signal: AbortSignal,
-  edit?: { lock: EditLock; save: (value: number) => void }) {
-  let pointer: number | undefined;
-  let previous = input.value;
-  const options = { signal };
+type SliderOptions = {
+  label: string;
+  min: number;
+  max: number;
+  value: number;
+  format?: (value: number) => string;
+  preview?: (value: number) => void;
+  lock?: EditLock;
+  save?: (value: number) => void;
+};
 
-  function finish(cancel = false) {
-    const id = pointer;
-    if (id === undefined) return;
-    pointer = undefined;
-    if (cancel) {
-      input.value = previous;
-      input.dispatchEvent(new Event('input'));
-    }
-    // Remember the value before releasing capture or focus. Either can fire change.
-    const changed = input.value !== previous;
-    previous = input.value;
-    if (input.hasPointerCapture(id)) input.releasePointerCapture(id);
-    input.blur();
-    edit?.lock.end();
-    if (changed) edit?.save(Number(previous));
+export function bindSlider(root: HTMLElement, signal: AbortSignal, config: SliderOptions) {
+  const { min, max, lock, format = String } = config;
+  root.innerHTML = '<div class="track"><div class="fill"></div><div class="thumb"></div></div>';
+  root.setAttribute('role', 'slider');
+  root.setAttribute('aria-label', config.label);
+  root.setAttribute('aria-valuemin', String(min));
+  root.setAttribute('aria-valuemax', String(max));
+  let value = Math.round(config.value);
+  let disabled = false;
+  let drag: { pointer: number; before: number; listeners: AbortController } | undefined;
+
+  function render() {
+    root.style.setProperty('--position', (value - min) * 100 / (max - min) + '%');
+    root.setAttribute('aria-valuenow', String(value));
+    root.setAttribute('aria-valuetext', format(value));
   }
 
-  input.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || pointer !== undefined || (edit && !edit.lock.begin('slider')))
-      return event.preventDefault();
-    previous = input.value;
-    pointer = event.pointerId;
-    input.setPointerCapture(pointer);
-  }, options);
-  input.addEventListener('change', () => {
-    if (pointer !== undefined) return finish();
-    // Ignore a late native change, but keep focus for repeated keyboard edits.
-    if (input.value === previous) return;
-    previous = input.value;
-    edit?.save(input.valueAsNumber);
-  }, options);
-  for (const type of ['pointerup', 'pointercancel'] as const) {
-    window.addEventListener(type, event => {
-      if (event.pointerId === pointer) finish(type === 'pointercancel');
-    }, { signal, capture: true });
+  function update(next: number) {
+    next = Math.max(min, Math.min(max, Math.round(next)));
+    if (value === next) return;
+    value = next;
+    render();
+    config.preview?.(value);
   }
-  window.addEventListener('mouseup', () => finish(), { signal, capture: true });
-  input.addEventListener('lostpointercapture', event => {
-    if (event.pointerId === pointer) finish();
-  }, options);
-  const cancel = () => finish(true);
-  window.addEventListener('blur', cancel, options);
+
+  function finish(cancelled = false) {
+    if (!drag) return;
+    const { pointer, before, listeners } = drag;
+    drag = undefined;
+    listeners.abort();
+    if (root.hasPointerCapture(pointer)) root.releasePointerCapture(pointer);
+    if (cancelled) update(before);
+    lock?.end();
+    if (value !== before) config.save?.(value);
+  }
+
+  function cancel() { finish(true); }
+
+  function setDisabled(state: boolean) {
+    disabled = state;
+    if (disabled) cancel();
+    root.tabIndex = disabled ? -1 : 0;
+    root.setAttribute('aria-disabled', String(disabled));
+  }
+
+  function move(event: PointerEvent) {
+    if (event.pointerId !== drag?.pointer) return;
+    const { left, width } = root.getBoundingClientRect();
+    if (width) update(min + (event.clientX - left) / width * (max - min));
+  }
+
+  root.addEventListener('pointerdown', event => {
+    if (disabled || drag || event.button !== 0 || (lock && !lock.begin('slider'))) return;
+    event.preventDefault();
+    root.focus({ preventScroll: true });
+    const listeners = new AbortController();
+    drag = { pointer: event.pointerId, before: value, listeners };
+    const options = { capture: true, signal: listeners.signal };
+    window.addEventListener('pointermove', move, options);
+    window.addEventListener('pointerup', e => {
+      if (e.pointerId === drag?.pointer) finish();
+    }, options);
+    window.addEventListener('mouseup', e => { if (e.button === 0) finish(); }, options);
+    window.addEventListener('pointercancel', e => {
+      if (e.pointerId === drag?.pointer) cancel();
+    }, options);
+    window.addEventListener('blur', e => { if (e.target === window) cancel(); }, options);
+    if (root.isConnected) root.setPointerCapture(event.pointerId);
+    move(event);
+  }, { signal });
+
+  root.addEventListener('keydown', event => {
+    if (disabled || drag) return;
+    const page = Math.max(1, Math.round((max - min) / 10));
+    const keys: Record<string, number> = {
+      ArrowLeft: value - 1, ArrowDown: value - 1, ArrowRight: value + 1, ArrowUp: value + 1,
+      PageDown: value - page, PageUp: value + page, Home: min, End: max,
+    };
+    if (!Object.hasOwn(keys, event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const before = value;
+    update(keys[event.key]);
+    if (value !== before) config.save?.(value);
+  }, { signal });
   signal.addEventListener('abort', cancel, { once: true });
-  return cancel;
+  render();
+  setDisabled(false);
+  return { cancel, setDisabled };
 }

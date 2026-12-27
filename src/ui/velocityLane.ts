@@ -3,7 +3,7 @@ import type { EditLock } from './drumGrid';
 
 type Stem = Velocity & { x: number; active: boolean };
 
-export function mountVelocityLane(main: HTMLElement, lock: EditLock,
+export function mountVelocityLane(main: HTMLElement, grid: HTMLCanvasElement, lock: EditLock,
                                   selected: () => Velocity[], save: (updates: Velocity[]) => Promise<void>, signal: AbortSignal) {
   const lane = document.createElement('div');
   lane.id = 'velocity';
@@ -11,7 +11,9 @@ export function mountVelocityLane(main: HTMLElement, lock: EditLock,
   main.after(lane);
   const canvas = lane.querySelector('canvas')!;
   const ctx = canvas.getContext('2d')!;
+  const label = lane.querySelector('span')!;
   let stems: Stem[] = [];
+  let hasSelection = false;
   let drag: { pointer: number; origin: number; targets: Map<string, number>; delta: number } | undefined;
 
   const output = lane.querySelector('output')!;
@@ -25,21 +27,33 @@ export function mountVelocityLane(main: HTMLElement, lock: EditLock,
   function paint() {
     const height = canvas.clientHeight, scale = window.devicePixelRatio;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const unit = Math.max(1, Math.round(scale));
+    // Draw selected caps last so stems sharing a beat cannot cover them.
+    const caps = [];
     for (const { id, velocity, x, active } of stems) {
       const value = drag?.targets.has(id) ? shiftedVelocity(velocity, drag.delta) : velocity;
       const left = Math.round(x * scale), top = Math.round(stemTop(value, height) * scale);
-      const unit = Math.max(1, Math.round(scale));
-      if (active) {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(left - unit * 5, top - unit, unit * 10, unit * 5);
-      }
-      ctx.fillStyle = velocityColor(value);
-      ctx.fillRect(left - unit, top, unit * 2, canvas.height - top);
-      ctx.fillRect(left - unit * 3, top, unit * 6, unit * 3);
+      const color = velocityColor(value);
+      const half = active ? 2 * unit : unit;
+      ctx.globalAlpha = hasSelection && !active ? 0.5 : 1;
+      ctx.fillStyle = color;
+      ctx.fillRect(left - half, top, half * 2, canvas.height - top);
+      if (active) caps.push({ left, top, color });
+      else ctx.fillRect(left - unit * 3, top, unit * 6, unit * 3);
+    }
+    ctx.globalAlpha = 1;
+    for (const { left, top, color } of caps) {
+      const capY = Math.max(0, Math.min(top - unit, canvas.height - unit * 6));
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(left - unit * 6, capY, unit * 12, unit * 6);
+      ctx.fillStyle = color;
+      ctx.fillRect(left - unit * 4, capY + unit * 2, unit * 8, unit * 2);
     }
   }
 
-  function draw(width: number, visible: Stem[]) {
+  function draw(width: number, visible: Stem[], selection: boolean) {
+    hasSelection = selection;
+    label.style.flexBasis = grid.getBoundingClientRect().left - lane.getBoundingClientRect().left + 'px';
     canvas.style.width = width + 'px';
     const w = Math.round(width * devicePixelRatio), h = Math.round(canvas.clientHeight * devicePixelRatio);
     if (canvas.width !== w) canvas.width = w;
@@ -52,12 +66,13 @@ export function mountVelocityLane(main: HTMLElement, lock: EditLock,
     if (event.button !== 0 || !lock.begin('velocity')) return;
     const rect = canvas.getBoundingClientRect();
     const x = event.clientX - rect.left, y = event.clientY - rect.top;
-    // Prefer the closest cap when several hits share a beat.
+    // Selected stems win overlaps, then choose the closest cap.
     let anchor: Stem | undefined, best = Infinity;
     for (const stem of stems) {
       const dx = Math.abs(stem.x - x), dy = y - stemTop(stem.velocity, rect.height);
       const distance = dx * 4 + Math.abs(dy);
-      if (dx <= 5 && dy >= -3 && distance <= best) {
+      if (dx > 6 || dy < -3 || (anchor?.active && !stem.active)) continue;
+      if ((stem.active && !anchor?.active) || distance <= best) {
         anchor = stem;
         best = distance;
       }
