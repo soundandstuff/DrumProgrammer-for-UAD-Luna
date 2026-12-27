@@ -4,10 +4,9 @@ Drum Programmer is a LUNA editor add-on by soundandstuff for writing drum MIDI
 and moving parts between drum libraries. The planned grid editor takes inspiration
 from Superior Drummer 3 and targets rock, post-rock, punk, hardcore, prog and metal.
 
-**PR 3 status** — The editor opens a connection status panel. Developers can
-parse CSV and JSON maps, detect supported plugins by name, plan drum remaps
-and render quantize and humanize settings in memory. This build has no file
-picker, grid, transform controls, session storage or MIDI writes.
+**PR 4 status** — The connection panel follows the focused track in the
+background. Editing, remapping and audition are available through code.
+The grid, controls and library-switching prompts are still planned.
 
 ## Local development
 
@@ -27,7 +26,7 @@ The relative dependency points to `.sdk/plugins/ua-luna-builder`. During
 directories are ignored by Git. Repeat `npm ci` to regenerate the bundle.
 The SDK's Apache 2.0 license and notice are in the plugin directory.
 
-Vitest runs the domain tests without LUNA. The official
+Vitest runs the domain and MockEngine integration tests without LUNA. The official
 `add-on-typescript` build emits one classic script at `dist/main.js`.
 Use `npm run dev` to rebuild on save. With LUNA running, use `npm run serve`
 in another terminal and open <http://localhost:8790/> for a browser preview.
@@ -143,6 +142,38 @@ uses the last matching non-null setting for each transform independently.
 A zero amount overrides an earlier setting. Each note renders once from its
 canonical values.
 
+## Track editing
+
+After `await adapter.start()`, use `adapter.engine` for the focused track.
+Await each command before issuing another. A command renders from canonical
+values, writes MIDI and session storage, then publishes the document to
+subscribers. Track-wide edits include all playlists on the track. Undo and
+redo restore the stored document alongside the MIDI. An unrecognized instrument
+defaults to GM, and alternative and unknown pitches stay as imported.
+
+```ts
+const [hit] = adapter.engine.getRenderedNotes();
+if (hit) {
+  await adapter.engine.moveNotes([hit.id], 0.25);
+  await adapter.engine.setVelocities([{ id: hit.id, velocity: 96 }]);
+}
+```
+
+Pass an optional track, clips or selection scope as the second argument to
+`setQuantize` or `setHumanize`. Updating a setting keeps its position in
+the scope order. Use zero amounts to restore the edited bases.
+The `drum-programmer` storage context keeps the map, canonical notes, settings
+and decisions per track. The adapter matches replacement rows by clip, channel,
+pitch, timing and velocity because LUNA assigns new row IDs.
+
+Instrument changes preview a `pendingPlan`. Explicit `requestMapSwitch(map)`
+returns unresolved groups. Pass their sources, target map ID and choices to
+`applyUnmatchedDecisions`. The switch writes only when all groups are resolved.
+
+SDK 3.1.4 exposes replacement row IDs after the transaction and has no mute
+flag on `addNotes`. Moving or repitching a muted hit therefore needs a separate
+mute undo step. Incomplete notes cannot be rewritten.
+
 ## Stage 1 roadmap
 
 | PR | Deliverable |
@@ -154,10 +185,3 @@ canonical values.
 | 5 | Drum grid, instrument labels, audition, two levels of unused-note hiding and snapped or free moves for single notes and groups |
 | 6 | Linked velocity lane below the grid and transform controls for tracks, clips and selections |
 | 7 | Automatic background library switching, unmatched articulation decisions and live LUNA testing |
-
-TrackEngine will own one JSON-serializable `TrackDocument` per track in
-`session.storage`. The pure pipeline will apply quantize and seeded humanize
-to canonical notes, then resolve the target map to produce clip notes.
-Canonical notes retain original pitch, channel, timing and velocity even when
-the source map has no matching articulation (`articulationId: null`).
-Only LunaAdapter will write and synchronize changes with LUNA.

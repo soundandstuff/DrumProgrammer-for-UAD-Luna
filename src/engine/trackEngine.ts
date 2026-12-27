@@ -1,0 +1,152 @@
+import { applyRemapDecisions, canonicalizeNotes, type RawNote } from '../domain/remapper';
+import { applyScopedTransforms, LUNA_TICKS_PER_BEAT } from '../domain/transform';
+import type {
+  CanonicalNote, DrumMap, HumanizeConfig, QuantizeConfig, RemapPlan, TrackDocument, TransformScope,
+} from '../domain/types';
+
+export interface Document extends TrackDocument {
+  map: DrumMap;
+  notes: (CanonicalNote & { userMuted: boolean })[];
+}
+
+type Decisions = Document['decisions'];
+type Input = RawNote & { muted: boolean };
+type Commit = (label: string, doc: Document, notes: ClipNote[]) => Promise<void>;
+export type ClipNote = ReturnType<typeof render>[number];
+
+export function render(doc: Document) {
+  const notes = applyScopedTransforms(doc.notes, doc.transforms);
+  // A null target means the imported voicing, including alternative pitches.
+  const plan = doc.targetMapId ? applyRemapDecisions(notes, doc.map, doc.decisions) : null;
+  const pitches = new Map(plan?.assignments.map(a => [a.noteId, a.midi]));
+  const muted = new Set(plan?.mutedNoteIds);
+  return notes.map((note, i) => ({
+    ...note, pitch: pitches.get(note.id) ?? note.originalMidi,
+    muted: doc.notes[i].userMuted || muted.has(note.id),
+  }));
+}
+
+export class TrackEngine {
+  private doc!: Document;
+  private pending?: { map: DrumMap; decisions: Decisions; plan: RemapPlan };
+  private listeners = new Set<() => void>();
+  private busy = false;
+
+  constructor(private commit?: Commit) {}
+
+  get activeMapId() { return this.doc?.map.id; }
+  get document() { return structuredClone(this.doc); }
+  get pendingPlan() { return structuredClone(this.pending?.plan); }
+  getRenderedNotes() { return render(this.doc); }
+
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private notify() { this.listeners.forEach(listener => listener()); }
+
+  loadFromClips(trackId: string, notes: Input[], map: DrumMap, saved?: Document | null) {
+    if (this.busy) throw new Error('Edit in progress');
+    const previous = saved === undefined && this.doc?.trackId === trackId ? this.doc : saved;
+    const old = new Map(previous ? render(previous).map(n => [n.id, n]) : []);
+    const imported = canonicalizeNotes(notes, previous?.map ?? map);
+    const bases = new Map(previous?.notes.map(n => [n.id, n]));
+    const next = imported.map((note, i) => {
+      const row = notes[i], last = old.get(note.id), base = bases.get(note.id);
+      if (!last || !base) return { ...note, userMuted: row.muted };
+      // Compare each column against the last render, never against the base.
+      if (row.pitch === last.pitch) {
+        note.articulationId = base.articulationId;
+        note.originalMidi = base.originalMidi;
+      }
+      if (Math.round(row.startBeats * LUNA_TICKS_PER_BEAT) === last.tick)
+        note.baseStartBeats = base.baseStartBeats;
+      if (row.velocity === last.velocity) note.baseVelocity = base.baseVelocity;
+      return { ...note, userMuted: row.muted === last.muted ? base.userMuted : row.muted };
+    });
+    this.doc = {
+      version: 1, trackId, map: structuredClone(map), targetMapId: null, transforms: [], decisions: [],
+      ...previous, notes: next,
+    };
+    if (!previous || saved) this.pending = undefined;
+    if (this.pending) this.preview(this.pending.map, this.pending.decisions);
+    else this.notify();
+  }
+
+  private async edit(label: string, patch: Partial<Document>) {
+    if (this.busy) throw new Error('Edit in progress');
+    const next = { ...this.doc, ...structuredClone(patch) };
+    const rendered = render(next);
+    this.busy = true;
+    try {
+      await this.commit?.(label, next, rendered);
+      this.doc = next;
+      if (patch.map) this.pending = undefined;
+    } finally {
+      this.busy = false;
+    }
+    this.notify();
+  }
+
+  moveNotes(noteIds: string[], deltaBeats: number) {
+    const ids = new Set(noteIds);
+    return this.edit('Move notes', { notes: this.doc.notes.map(n => ids.has(n.id)
+      ? { ...n, baseStartBeats: Math.max(0, n.baseStartBeats + deltaBeats) } : n) });
+  }
+
+  async setVelocities(updates: { id: string; velocity: number }[]) {
+    const values = new Map(updates.map(({ id, velocity }) => {
+      if (!Number.isInteger(velocity) || velocity < 1 || velocity > 127)
+        throw new RangeError('Velocity must be an integer from 1 to 127');
+      return [id, velocity];
+    }));
+    await this.edit('Change velocities', { notes: this.doc.notes.map(n =>
+      ({ ...n, baseVelocity: values.get(n.id) ?? n.baseVelocity })) });
+  }
+
+  private transform(entry: Document['transforms'][number]) {
+    const transforms = [...this.doc.transforms];
+    const index = transforms.findIndex(t =>
+      !!t.quantize === !!entry.quantize && JSON.stringify(t.scope) === JSON.stringify(entry.scope));
+    if (index < 0) transforms.push(entry);
+    else transforms[index] = entry;
+    return this.edit(entry.quantize ? 'Quantize' : 'Humanize', { transforms });
+  }
+
+  setQuantize(quantize: QuantizeConfig, scope: TransformScope = { kind: 'track' }) {
+    return this.transform({ scope, quantize, humanize: null });
+  }
+
+  setHumanize(humanize: HumanizeConfig, scope: TransformScope = { kind: 'track' }) {
+    return this.transform({ scope, humanize, quantize: null });
+  }
+
+  preview(map?: DrumMap, decisions = this.doc.decisions) {
+    if (this.busy) throw new Error('Edit in progress');
+    if (!map) {
+      this.pending = undefined;
+      this.notify();
+      return [];
+    }
+    const plan = applyRemapDecisions(this.doc.notes, map, decisions);
+    this.pending = { map: structuredClone(map), decisions, plan };
+    this.notify();
+    return structuredClone(plan.unmatched);
+  }
+
+  async requestMapSwitch(map: DrumMap) {
+    const groups = this.preview(map);
+    if (!groups.length) await this.edit('Switch map', { map, targetMapId: map.id });
+    return groups;
+  }
+
+  async applyUnmatchedDecisions(choices: Decisions) {
+    if (!this.pending) throw new Error('No pending map switch');
+    const { map, decisions } = this.pending;
+    const all = [...decisions, ...structuredClone(choices)];
+    const groups = this.preview(map, all);
+    if (!groups.length) await this.edit('Switch map', { map, targetMapId: map.id, decisions: all });
+    return groups;
+  }
+}

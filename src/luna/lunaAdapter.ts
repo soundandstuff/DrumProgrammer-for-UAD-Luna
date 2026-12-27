@@ -1,0 +1,273 @@
+import { detectBuiltInMapForPlugin, getBuiltInMap } from '../domain/builtInMaps';
+import { LUNA_TICKS_PER_BEAT as beat } from '../domain/transform';
+import { TrackEngine, render, type ClipNote, type Document } from '../engine/trackEngine';
+
+type Bindings = Record<string, string>;
+type Saved = { revision: string; doc: Document; ids: Bindings };
+type Row = ReturnType<typeof read>[number];
+
+function midiClips(lanes: Luna.Playlist[]) {
+  return lanes.flatMap(lane => lane.clips.items.filter(c => c.clipType.value === 'midi'));
+}
+
+function read(clips: Luna.Clip[]) {
+  return clips.flatMap(clip => clip.midi.notes.items.map(note => ({
+    key: `${clip.id}:${note.rowid}`, clipId: clip.id, note,
+    pitch: note.pitch, velocity: note.velocity, channel: note.channel, muted: note.muted,
+    tick: note.startTick, durationBeats: ((note.stopTick ?? note.startTick) - note.startTick) / beat,
+  })));
+}
+
+function shape(n: Row | ClipNote) {
+  return [n.clipId, n.channel, n.pitch, n.tick, Math.round(n.durationBeats * beat)].join(':');
+}
+
+// Replacements have no row ID until the batch commits. Match them by content,
+// consuming each candidate once even when a clip contains duplicate hits.
+function bind(rows: Row[], ids: Bindings, expected: (ClipNote | (Row & { id: string }))[]) {
+  const known = new Set(rows.map(r => ids[r.key]));
+  const missing = new Map<string, { id: string; velocity: number }[]>();
+  for (const n of expected) {
+    if (known.has(n.id)) continue;
+    const key = shape(n);
+    if (!missing.has(key)) missing.set(key, []);
+    missing.get(key)!.push(n);
+  }
+  return Object.fromEntries(rows.map(r => {
+    if (ids[r.key]) return [r.key, ids[r.key]];
+    const matches = missing.get(shape(r)) ?? [];
+    const index = matches.length === 1 ? 0 : matches.findIndex(n => n.velocity === r.velocity);
+    return [r.key, index < 0 ? crypto.randomUUID() : matches.splice(index, 1)[0].id];
+  }));
+}
+
+function addition(n: Row | ClipNote) {
+  return { pitch: n.pitch, channel: n.channel, tick: n.tick,
+    velocity: n.velocity, lengthTicks: Math.round(n.durationBeats * beat) };
+}
+
+export class LunaAdapter {
+  readonly engine = new TrackEngine((...args) => this.commit(...args));
+  private store: Luna.StorageContext;
+  private midi: Luna.SendMidi;
+  private clips: Luna.Clip[] = [];
+  private ids: Bindings = {};
+  private track?: Luna.Track;
+  private plugin?: string | null;
+  private stops: (() => void)[] = [];
+  private disposed = false;
+  private writing = false;
+  private revision?: string;
+  private undoUid?: string | null;
+  private snapshot = '';
+  private work = Promise.resolve();
+
+  constructor(private session: Luna.Session) {
+    this.store = session.storage.context('drum-programmer');
+    this.midi = new Luna.SendMidi(session.client);
+  }
+
+  private playlists(track?: Luna.Track) {
+    return track ? this.session.playlists.items.filter(p => p.trackUid.value === track.id) : [];
+  }
+
+  async start() {
+    await this.session.playlists.load();
+    this.work = this.sync();
+    await this.work;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.stops.splice(0).forEach(stop => stop());
+  }
+
+  audition(pitch: number, velocity: number, on: boolean) {
+    if (!this.track || this.disposed) throw new Error('No active track');
+    return this.midi.sendMidiNote(this.session.uid, this.track.id, pitch, velocity, on);
+  }
+
+  private changed = () => {
+    if (!this.writing && !this.disposed)
+      this.work = this.work.then(() => this.sync()).catch(console.error);
+  };
+
+  private async refreshState(trackId: string) {
+    // A field removal need not push. SDK 3.1.4 merges reads, leaving omitted fields cached.
+    const path = `${this.store.path}/${trackId}`;
+    const mirror = this.session.client.store;
+    const cell = mirror.cell(path, 'state'), version = cell.version;
+    const reply = await mirror.load(path, { flatvalue: true, commands: false }) as { properties?: { state?: Saved } };
+    if (!reply.properties?.state && cell.version === version) cell.update(undefined);
+  }
+
+  private async sync(): Promise<void> {
+    if (this.disposed || this.writing) return;
+    const session = this.session, track = session.focusedTrack.value;
+    await session.playlists.membersReady();
+    const lanes = this.playlists(track);
+    await Promise.all([track?.effects.load(), ...lanes.map(p => p.clips.load())]);
+    const clips = midiClips(lanes);
+    await Promise.all(clips.map(c => c.midi.ready()));
+    const switched = track !== this.track;
+    const undoUid = session.undoUid.value;
+    if (track && (switched || undoUid !== this.undoUid)) await this.refreshState(track.id);
+    const state = track && this.store.value<Saved>(track.id, 'state');
+    const saved = state?.value;
+    const restore = switched || saved?.revision !== this.revision;
+    if (restore && !switched) {
+      await Promise.all(clips.map(c => c.midi.refresh()));
+      await session.client.settled();
+    }
+    if (this.disposed || this.writing) return;
+    if (track !== session.focusedTrack.value || undoUid !== session.undoUid.value ||
+        saved?.revision !== state?.value?.revision) return this.sync();
+    this.stops.splice(0).forEach(stop => stop());
+    this.stops.push(session.focusedTrack.onChange(this.changed), session.undoUid.onChange(this.changed),
+      session.playlists.onAnyChange(this.changed, { props: ['trackUid'] }));
+    this.undoUid = undoUid;
+    this.track = track;
+    this.clips = clips;
+    if (!track || !state) {
+      if (switched) this.engine.loadFromClips('', [], getBuiltInMap('gm')!);
+      return;
+    }
+    this.stops.push(state.onChange(this.changed),
+      track.effects.onAnyChange(this.changed, { props: ['pluginName'] }));
+    for (const lane of lanes) this.stops.push(lane.clips.onAnyChange(this.changed, { props: ['clipType'] }));
+    for (const clip of clips) this.stops.push(clip.midi.notes.onChange(this.changed));
+
+    const plugin = track.effects.byId('instrument')?.pluginName.value;
+    const map = detectBuiltInMapForPlugin(plugin ?? '');
+    const rows = read(clips);
+    const snapshot = JSON.stringify(rows);
+    if (restore || snapshot !== this.snapshot) {
+      const expected = restore ? (saved ? render(saved.doc) : []) : this.engine.getRenderedNotes();
+      this.ids = bind(rows, restore ? saved?.ids ?? {} : this.ids, expected);
+      this.revision = saved?.revision;
+      this.snapshot = snapshot;
+      this.engine.loadFromClips(track.id, rows.map(r => ({
+        ...r, id: this.ids[r.key], startBeats: r.tick / beat,
+      })), map ?? getBuiltInMap('gm')!, restore ? saved?.doc ?? null : undefined);
+    }
+    if (restore || plugin !== this.plugin) {
+      if (map && map.id !== this.engine.activeMapId) this.engine.preview(map);
+      else if (this.engine.pendingPlan) this.engine.preview();
+    }
+    this.plugin = plugin;
+  }
+
+  private async commit(label: string, doc: Document, notes: ClipNote[]) {
+    const before = read(this.clips);
+    const current = midiClips(this.playlists(this.track));
+    const prior = this.store.value<Saved>(doc.trackId, 'state').value;
+    if (this.disposed || this.track !== this.session.focusedTrack.value || this.track?.id !== doc.trackId ||
+        prior?.revision !== this.revision || current.length !== this.clips.length ||
+        current.some((c, i) => c !== this.clips[i]) || JSON.stringify(before) !== this.snapshot)
+      throw new Error('Track changed, retry the edit');
+    const revision = crypto.randomUUID();
+    const ids = { ...this.ids };
+    const target = new Map(notes.map(n => [n.id, n]));
+    const touched = new Set<Luna.Clip>();
+    this.writing = true;
+    try {
+      await this.session.transaction('Drum Programmer: ' + label, async () => {
+        for (const clip of this.clips) {
+          const remove: Luna.Note[] = [], add: Luna.ClipNote[] = [];
+          const velocities: { note: Luna.Note; velocity: number }[] = [];
+          const mute: Luna.Note[] = [], unmute: Luna.Note[] = [];
+          for (const r of before) {
+            if (r.clipId !== clip.id) continue;
+            const n = target.get(ids[r.key])!;
+            if (shape(n) !== shape(r)) {
+              if (!r.durationBeats) throw new Error('Cannot rewrite an incomplete note');
+              remove.push(r.note);
+              add.push(addition(n));
+              delete ids[r.key];
+            } else {
+              if (n.velocity !== r.velocity) velocities.push({ note: r.note, velocity: n.velocity });
+              if (n.muted !== r.muted) (n.muted ? mute : unmute).push(r.note);
+            }
+          }
+          if (!(remove.length || velocities.length || mute.length || unmute.length)) continue;
+          touched.add(clip);
+          if (remove.length) {
+            await clip.midi.deleteNotes(remove);
+            await clip.addNotes(add);
+          }
+          if (velocities.length) await clip.midi.setVelocities(velocities);
+          if (mute.length) await clip.midi.setMuted(mute, true);
+          if (unmute.length) await clip.midi.setMuted(unmute, false);
+        }
+        await this.store[prior ? 'set' : 'add'](doc.trackId, 'state', { revision, doc, ids }, { undoable: true });
+      });
+      await Promise.all(Array.from(touched, c => c.midi.refresh()));
+      await this.session.client.settled();
+      const stored = this.store.value<Saved>(doc.trackId, 'state').value;
+      if (stored?.revision !== revision) throw new Error('Document was not saved');
+      const rows = read(this.clips);
+      const bound = bind(rows, ids, notes);
+      if (rows.length !== notes.length || rows.some(r => {
+        const n = target.get(bound[r.key]);
+        return !n || shape(n) !== shape(r) || n.velocity !== r.velocity || (r.muted && !n.muted);
+      })) throw new Error('LUNA did not apply the MIDI edit');
+      // addNotes cannot set enabled, and new row IDs are hidden until commit.
+      for (const clip of touched) {
+        const muted = rows.filter(r => r.clipId === clip.id && !r.muted && target.get(bound[r.key])!.muted);
+        if (muted.length) await clip.midi.setMuted(muted.map(r => r.note), true);
+      }
+      this.revision = revision;
+      this.ids = bound;
+      this.snapshot = JSON.stringify(read(this.clips));
+    } catch (error) {
+      await this.restore(touched, before, doc.trackId, prior, ids, target);
+      throw error;
+    } finally {
+      this.writing = false;
+      this.changed();
+    }
+  }
+
+  // A real batch abort rolls back. MockEngine and failures after commit can leave edits visible.
+  private async restore(clips: Set<Luna.Clip>, before: Row[], trackId: string,
+                        prior: Saved | undefined, retained: Bindings, target: Map<string, ClipNote>) {
+    await this.refreshState(trackId);
+    const stored = this.store.value<Saved>(trackId, 'state').value;
+    if (stored?.revision !== prior?.revision) {
+      if (prior) await this.store.set(trackId, 'state', prior);
+      else await this.store.remove(trackId, 'state');
+    }
+    for (const clip of clips) {
+      await clip.midi.refresh();
+      await this.session.client.settled();
+      const old = before.filter(r => r.clipId === clip.id);
+      const current = read([clip]);
+      if (JSON.stringify(old) === JSON.stringify(current)) continue;
+      const replaced = old.filter(r => !retained[r.key]);
+      const added = new Set(replaced.map(r => shape(target.get(this.ids[r.key])!)));
+      const remove = current.filter(r => !retained[r.key] && added.has(shape(r)));
+      const kept = new Map(current.filter(r => !remove.includes(r)).map(r => [r.key, r]));
+      const missing = old.filter(r => !kept.has(r.key));
+      const velocities = old.filter(r => kept.has(r.key) && kept.get(r.key)!.velocity !== r.velocity);
+      await this.session.transaction('Drum Programmer: Restore notes', async () => {
+        if (remove.length) await clip.midi.deleteNotes(remove.map(r => r.note));
+        if (missing.length) await clip.addNotes(missing.map(addition));
+        if (velocities.length) await clip.midi.setVelocities(velocities.map(r =>
+          ({ note: r.note, velocity: r.velocity })));
+      });
+      await clip.midi.refresh();
+      await this.session.client.settled();
+      const rows = read([clip]);
+      const expected = old.map(r => ({ ...r, id: this.ids[r.key] }));
+      const bound = bind(rows, retained, expected);
+      const mutes = new Map(expected.map(r => [r.id, r.muted]));
+      for (const state of [true, false]) {
+        const changed = rows.filter(r => r.muted !== state && mutes.get(bound[r.key]) === state);
+        if (changed.length) await clip.midi.setMuted(changed.map(r => r.note), state);
+      }
+      for (const r of old) delete this.ids[r.key];
+      Object.assign(this.ids, bound);
+    }
+    this.snapshot = JSON.stringify(read(this.clips));
+  }
+}
