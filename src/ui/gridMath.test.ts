@@ -1,8 +1,16 @@
 import { expect, it } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { parseDrumMapCsv } from '../domain/mapParser';
-import { dragDelta, hitDiamond, marquee } from './gridMath';
+import { dragDelta, hitDiamond, marquee, xBeat, zoomScrollLeft } from './gridMath';
 import { visibleRows } from './rowFilter';
+
+it('anchors zoom at the center beat after scrolling and pins the left edge', () => {
+  const left = zoomScrollLeft(320, 600, 96, 144);
+  expect(xBeat(left + 300, 144)).toBeCloseTo(xBeat(620, 96));
+  expect(zoomScrollLeft(0, 600, 96, 144)).toBe(0);
+  expect(zoomScrollLeft(320, 0, 96, 144)).toBe(0);
+  expect(zoomScrollLeft(10, 600, 96, 48)).toBe(0);
+});
 
 it('filters mapped and unused pitches independently using rendered pitches', () => {
   const map = getBuiltInMap('gm')!;

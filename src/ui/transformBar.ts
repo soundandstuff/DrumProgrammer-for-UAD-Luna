@@ -7,10 +7,20 @@ type Settings = TrackDocument['transforms'];
 type View = {
   trackId?: string;
   clips: Map<string, number>;
+  lunaSelectedClips: ReadonlySet<string>;
   selectedClips: Set<string>;
   selected: ReadonlySet<string>;
   settings: Settings;
 };
+
+type Selection = Pick<View, 'trackId' | 'selected' | 'lunaSelectedClips'>;
+
+export function autoScope({ trackId, selected, lunaSelectedClips }: Selection, previous?: string) {
+  const signature = JSON.stringify([trackId, [...selected].sort(), [...lunaSelectedClips].sort()]);
+  if (signature === previous) return;
+  const kind = selected.size ? 'Selection' : lunaSelectedClips.size ? 'Clips' : 'Track';
+  return { signature, kind };
+}
 
 function scopeKey(scope: TransformScope) {
   if (scope.kind === 'track') return 'track';
@@ -43,7 +53,8 @@ export function gridParts(beats: number) {
 
 export function mountTransformBar(main: HTMLElement, lock: EditLock,
   setQuantize: (config: QuantizeConfig, scope: TransformScope) => Promise<void>,
-  setHumanize: (config: HumanizeConfig, scope: TransformScope) => Promise<void>, signal: AbortSignal) {
+  setHumanize: (config: HumanizeConfig, scope: TransformScope) => Promise<void>, signal: AbortSignal,
+  previewHumanize?: (config: HumanizeConfig | null, scope: TransformScope) => void) {
   const bar = document.createElement('fieldset');
   bar.id = 'transforms';
   bar.innerHTML = `
@@ -56,6 +67,7 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
   const useSelected = bar.querySelector('button')!;
   const controls = bar.querySelector('fieldset')!;
   let view: View;
+  let signature: string | undefined;
   let bindings = new AbortController();
   let sliders: ReturnType<typeof bindSlider>[] = [];
   const focusable = () => controls.querySelectorAll<HTMLElement>('button, select, [role=slider]');
@@ -106,17 +118,17 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
       await lock.commit(action);
       restore?.();
     }
-    function range(name: string, value: number, max: number, unit: string, save: (v: number) => Promise<void>) {
+    function range(name: string, value: number, max: number, unit: string,
+                   save: (v: number) => Promise<void>, preview?: (v: number | null) => void) {
       const label = document.createElement('div');
       label.className = 'slider-label';
       const input = document.createElement('div');
       const output = document.createElement('output');
       const format = (v: number) => unit === '±' ? '±' + v : v + unit;
-      output.textContent = format(Math.round(value));
       const slider = bindSlider(input, options.signal, {
         label: name === 'Strength' ? 'Quantize Strength' : name === 'Timing' ? 'Humanize Timing' : name,
-        min: 0, max: Math.max(max, Math.ceil(value)), value, format, lock,
-        preview: v => { output.textContent = format(v); },
+        min: 0, max, value, format, output, lock, preview,
+        onPreviewEnd: () => preview?.(null),
         save: v => submit(() => save(v)),
       });
       slider.setDisabled(controls.disabled || bar.disabled);
@@ -146,8 +158,12 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     range('Swing', q.swing * 100, 100, '%', swing => setQuantize({ ...q, swing: swing / 100 }, scope));
     button('Reset quantize', () => setQuantize({ ...q, strength: 0, swing: 0 }, scope));
     controls.append('Humanize');
-    range('Timing', h.maxOffsetBeats * 1000, 125, '‰', v => setHumanize({ ...h, maxOffsetBeats: v / 1000 }, scope));
-    range('Humanize Vel', h.maxVelocityChange, 127, '±', v => setHumanize({ ...h, maxVelocityChange: v }, scope));
+    const timing = h.maxOffsetBeats * 1000;
+    range('Timing', timing, Math.max(125, Math.ceil(timing)), '‰',
+      v => setHumanize({ ...h, maxOffsetBeats: v / 1000 }, scope));
+    range('Humanize Vel', h.maxVelocityChange, Math.max(30, Math.ceil(h.maxVelocityChange)), '±',
+      v => setHumanize({ ...h, maxVelocityChange: v }, scope),
+      v => previewHumanize?.(v === null ? null : { ...h, maxVelocityChange: v }, scope));
     button(`Re-roll seed (${h.seed})`, () => setHumanize({ ...h, seed: h.seed + 1 }, scope));
     button('Reset humanize', () => setHumanize({ ...h, maxOffsetBeats: 0, maxVelocityChange: 0 }, scope));
     restoreFocus?.();
@@ -158,7 +174,13 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
   }
 
   function update(next: View) {
-    const chosen = new Set(view?.trackId === next.trackId ? Array.from(clips.selectedOptions, o => o.value) : []);
+    const automatic = autoScope(next, signature);
+    if (automatic) {
+      signature = automatic.signature;
+      kind.value = automatic.kind;
+    }
+    const chosen = automatic?.kind === 'Clips' ? next.lunaSelectedClips
+      : new Set(view?.trackId === next.trackId ? Array.from(clips.selectedOptions, o => o.value) : []);
     view = next;
     clips.replaceChildren();
     for (const [id, beat] of view.clips) {

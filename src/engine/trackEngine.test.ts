@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { TrackEngine } from './trackEngine';
 
@@ -164,4 +164,25 @@ it('confirms an imported source without writing MIDI or collapsing alternative p
   delete legacy.sourceMapConfirmed;
   engine.loadFromClips('kit', rows, gm, legacy);
   expect(engine.sourceMapConfirmed).toBe(true);
+});
+
+it('previews scoped humanize over manual velocities without saving or changing the document', async () => {
+  const commit = vi.fn(async () => {});
+  const engine = new TrackEngine(commit);
+  engine.loadFromClips('kit', ['a', 'b'].map(id => ({
+    id, clipId: 'clip', pitch: 36, channel: 9, muted: false,
+    startBeats: 1, velocity: 80, durationBeats: 0.1,
+  })), getBuiltInMap('gm')!);
+  await engine.setVelocities([{ id: 'a', velocity: 90 }]);
+  commit.mockClear();
+  const before = engine.document;
+  const config = { seed: 4, maxOffsetBeats: 0, maxVelocityChange: 30 };
+  const scope = { kind: 'selection' as const, noteIds: ['a'] };
+  const preview = engine.previewHumanize(config, scope).map(n => n.velocity);
+  expect(preview[0]).not.toBe(90);
+  expect(preview[1]).toBe(80);
+  expect(engine.document).toEqual(before);
+  expect(commit).not.toHaveBeenCalled();
+  await engine.setHumanize(config, scope);
+  expect(engine.getRenderedNotes().map(n => n.velocity)).toEqual(preview);
 });

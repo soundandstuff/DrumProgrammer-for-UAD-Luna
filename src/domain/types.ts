@@ -24,6 +24,7 @@ export interface CanonicalNote {
   durationBeats: number;
   baseVelocity: number;
   manualTiming?: boolean;
+  pinnedPitch?: number;
   manualVelocity?: boolean;
 }
 

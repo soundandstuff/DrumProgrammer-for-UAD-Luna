@@ -85,25 +85,31 @@ A manual edit sets a new base velocity even when humanize is active.
 
 ## Quantize and humanize
 
-Choose **Track**, **Clips** or **Selection**. For clips, select one or more
-entries in the list or click **Use selected hits’ clips**. Selection follows
-the hits selected in the grid. Changing scope recalls the settings saved for
-that exact group without editing any notes.
+**Scope** follows selected grid hits (**Selection**). With no hits selected,
+it picks **Clips** for MIDI clips overlapping the LUNA timeline selection on
+the focused track, or **Track** if none overlap. A manual choice stays in
+effect until the track, selected hits or selected clips change.
+
+For **Clips**, select entries in the list or click **Use selected hits’ clips**.
+Changing scope recalls that group’s settings without editing notes.
 
 - **Quantize** moves hits toward the chosen division. Strength controls how
   far they move. Swing delays alternate grid points. These controls work
   independently of the grid’s **Snap** setting.
 - **Humanize** varies timing in thousandths of a beat and velocity in whole
-  steps. **Humanize Vel** is the maximum variation in either direction.
-  At ±0, humanize leaves velocity unchanged. **Re-roll seed** changes the
-  pattern while keeping both amounts.
+  steps. Drag **Humanize Vel** from ±0 to ±30 to preview velocity handles,
+  **Note Vel** and optional **Velocity Colors**. **Re-roll seed** changes
+  the pattern while keeping both amounts.
 
-Click a slider to jump to a value or drag to adjust it. Zoom updates both
-views immediately. Transform sliders save once on release, even outside
+Notes with a missing note-off or zero length keep their timing and pitch.
+Velocity and mute edits still apply.
+
+Click a slider to jump to a value or drag to adjust it. **Zoom** keeps the
+grid and velocity lane aligned. It anchors the left edge at the start and
+the center beat after you scroll. Transform sliders save once on release, even outside
 the slider. If the window loses focus during a drag, the previous value
 returns. Use arrow keys for small steps, Page Up and Page Down for larger
 steps, and Home and End for the limits.
-Cancelling a drag or switching away from the window restores the starting value.
 Use LUNA undo to recall earlier settings. Each reset removes that effect for
 the current scope. With both effects at zero, hits return to their base
 timing and velocity, including manual edits. Where scopes overlap, the last

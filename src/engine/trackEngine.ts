@@ -1,6 +1,6 @@
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { applyRemapDecisions, canonicalizeNotes, type RawNote } from '../domain/remapper';
-import { applyScopedTransforms, LUNA_TICKS_PER_BEAT, scopeMatcher } from '../domain/transform';
+import { applyScopedTransforms, LUNA_TICKS_PER_BEAT, scopeMatcher, type RenderedNote } from '../domain/transform';
 import type {
   CanonicalNote, DrumMap, HumanizeConfig, QuantizeConfig, RemapPlan, TrackDocument, TransformScope,
 } from '../domain/types';
@@ -32,7 +32,7 @@ export function render(doc: Document) {
   const pitches = new Map(plan?.assignments.map(a => [a.noteId, a.midi]));
   const muted = new Set(plan?.mutedNoteIds);
   return notes.map((note, i) => ({
-    ...note, pitch: pitches.get(note.id) ?? note.originalMidi,
+    ...note, pitch: note.pinnedPitch ?? pitches.get(note.id) ?? note.originalMidi,
     muted: doc.notes[i].userMuted || muted.has(note.id),
   }));
 }
@@ -74,6 +74,7 @@ export class TrackEngine {
     const next = imported.map((note, i) => {
       const row = notes[i], last = old.get(note.id), base = bases.get(note.id);
       if (!previous) return { ...note, userMuted: row.muted };
+      if (!note.durationBeats) note.pinnedPitch = row.pitch;
       if (!last || !base) return { ...note, userMuted: row.muted, manualTiming: true, manualVelocity: true };
       // Compare each column against the last render, never against the base.
       if (row.pitch === last.pitch) {
@@ -129,7 +130,19 @@ export class TrackEngine {
     if (this.busy) throw new Error('Edit in progress');
     const next = { ...this.doc, ...structuredClone(patch) };
     // A display-only edit must never reconcile or rewrite MIDI.
-    const rendered = displayOnly ? null : render(next);
+    let rendered = displayOnly ? null : render(next);
+    if (rendered?.some(n => !n.durationBeats)) {
+      const current = render(this.doc);
+      next.notes = next.notes.slice();
+      for (const [i, after] of rendered.entries()) {
+        const before = current[i];
+        if (after.durationBeats || (before.startBeats === after.startBeats && before.pitch === after.pitch)) continue;
+        next.notes[i] = {
+          ...next.notes[i], baseStartBeats: before.startBeats, manualTiming: true, pinnedPitch: before.pitch,
+        };
+      }
+      rendered = render(next);
+    }
     this.busy = true;
     try {
       if (patch.map) this.notify();
@@ -162,7 +175,7 @@ export class TrackEngine {
       values.has(n.id) ? { ...n, baseVelocity: values.get(n.id)!, manualVelocity: true } : n) });
   }
 
-  private transform(entry: Document['transforms'][number]) {
+  private transformPatch(entry: Document['transforms'][number]) {
     // Map replacement keeps the original position, including for legacy scopes.
     const settings = new Map<string, typeof entry>();
     for (const setting of [...this.doc.transforms, entry]) {
@@ -177,15 +190,20 @@ export class TrackEngine {
       if (entry.humanize?.maxVelocityChange) delete next.manualVelocity;
       return next;
     });
-    return this.edit(entry.quantize ? 'Quantize' : 'Humanize', { transforms: [...settings.values()], notes });
+    return { transforms: [...settings.values()], notes };
   }
 
   setQuantize(quantize: QuantizeConfig, scope: TransformScope = { kind: 'track' }) {
-    return this.transform({ scope, quantize, humanize: null });
+    return this.edit('Quantize', this.transformPatch({ scope, quantize, humanize: null }));
   }
 
   setHumanize(humanize: HumanizeConfig, scope: TransformScope = { kind: 'track' }) {
-    return this.transform({ scope, humanize, quantize: null });
+    return this.edit('Humanize', this.transformPatch({ scope, humanize, quantize: null }));
+  }
+
+  previewHumanize(humanize: HumanizeConfig, scope: TransformScope = { kind: 'track' }): RenderedNote[] {
+    const { notes, transforms } = this.transformPatch({ scope, humanize, quantize: null });
+    return applyScopedTransforms(notes, transforms);
   }
 
   preview(map?: DrumMap, decisions = this.doc.decisions) {
