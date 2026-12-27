@@ -1,19 +1,31 @@
 import { LunaAdapter } from './luna/lunaAdapter';
+import { mountGrid } from './ui/drumGrid';
+import './ui/styles.css';
 
-const panel = document.querySelector('main')!;
+const status = document.querySelector<HTMLElement>('[role=status]')!;
 
 async function connect(): Promise<void> {
   try {
     const luna = await Luna.connect();
-    Luna.bindShortcuts(luna);
     const session = await luna.session({ wait: true });
+    const shortcuts = Luna.bindShortcuts(luna);
     const adapter = new LunaAdapter(session);
-    session.onDispose(() => adapter.dispose());
-    window.addEventListener('pagehide', () => adapter.dispose(), { once: true });
+    let disposed = false;
+    let unmount: (() => void) | undefined;
+    function dispose() {
+      disposed = true;
+      window.removeEventListener('pagehide', dispose);
+      shortcuts.dispose();
+      unmount?.();
+      void adapter.dispose();
+      status.textContent = 'Session closed. Reload to reconnect.';
+    }
+    session.onDispose(dispose);
+    window.addEventListener('pagehide', dispose);
     await adapter.start();
-    panel.textContent = 'Drum Programmer loaded. Editing is not available in this build.';
+    if (!disposed) unmount = mountGrid(adapter, status);
   } catch (error) {
-    panel.textContent = error instanceof Luna.NotRunning ? 'Start LUNA and reload.' : String(error);
+    status.textContent = error instanceof Luna.NotRunning ? 'Start LUNA and reload.' : String(error);
   }
 }
 

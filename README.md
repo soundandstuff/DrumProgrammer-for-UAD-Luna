@@ -1,12 +1,24 @@
 # Drum Programmer for UAD LUNA
 
 Drum Programmer is a LUNA editor add-on by soundandstuff for writing drum MIDI
-and moving parts between drum libraries. The planned grid editor takes inspiration
+and moving parts between drum libraries. The grid editor takes inspiration
 from Superior Drummer 3 and targets rock, post-rock, punk, hardcore, prog and metal.
 
-**PR 4 status** — The connection panel follows the focused track in the
-background. Editing, remapping and audition are available through code.
-The grid, controls and library-switching prompts are still planned.
+## Drum grid
+
+Focus an instrument track in LUNA. The grid places hits from all its MIDI clips
+on the session timeline. Brighter diamonds indicate higher velocity. Hold an
+instrument name to audition it.
+
+By default, only used drum map rows appear. Clear **Hide Unused** to see the
+whole map. Clear **Hide Unmapped** to add pitches outside the map (C3 = 60).
+Clear both to show all 128 pitches.
+
+Click a hit, Shift-click to toggle others, or drag on empty space to select a
+rectangle. Drag a selected hit horizontally to move the group. **Snap** aligns
+the grabbed hit to the chosen division and modifier. Turn it off for free moves.
+The group stops when any hit reaches its clip start. Wait for LUNA to finish
+each move before dragging again. Use LUNA undo to revert.
 
 ## Local development
 
@@ -27,7 +39,7 @@ directories are ignored by Git. Repeat `npm ci` to regenerate the bundle.
 The SDK's Apache 2.0 license and notice are in the plugin directory.
 
 Vitest runs the domain and MockEngine integration tests without LUNA. The official
-`add-on-typescript` build emits one classic script at `dist/main.js`.
+`add-on-typescript` build emits `dist/main.js` and `dist/main.css`.
 Use `npm run dev` to rebuild on save. With LUNA running, use `npm run serve`
 in another terminal and open <http://localhost:8790/> for a browser preview.
 

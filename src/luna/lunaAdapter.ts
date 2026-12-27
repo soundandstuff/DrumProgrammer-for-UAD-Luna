@@ -69,6 +69,30 @@ export class LunaAdapter {
     this.midi = new Luna.SendMidi(session.client);
   }
 
+  get trackId() { return this.track === this.session.focusedTrack.value ? this.track?.id : undefined; }
+  get trackName() { return this.track?.name.value; }
+  get clipOffsets() { return new Map(this.clips.map(c => [c.id, (c.start.value ?? 0) / beat])); }
+  get playhead() { return this.session.transport.tick / beat; }
+
+  gridLines(start: number, end: number, division: Luna.GridValue, modifier: Luna.GridModifier = 'normal') {
+    return this.session.musical.timeline.gridTicks(Math.max(0, Math.floor(start * beat)),
+      Math.ceil(end * beat), division, modifier).map(tick => tick / beat);
+  }
+
+  subscribeView(refresh: () => void, position: () => void) {
+    const transport = this.session.transport;
+    const stops = [transport.location, transport.playing, transport.playStart].map(p => p.onChange(position));
+    stops.push(this.session.musical.timeline.onChange(refresh), this.engine.subscribe(refresh),
+      this.session.focusedTrack.onChange(refresh));
+    this.refreshView = refresh;
+    return () => {
+      this.refreshView = undefined;
+      stops.forEach(stop => stop());
+    };
+  }
+
+  private refreshView?: () => void;
+
   private playlists(track?: Luna.Track) {
     return track ? this.session.playlists.items.filter(p => p.trackUid.value === track.id) : [];
   }
@@ -87,7 +111,7 @@ export class LunaAdapter {
 
   audition(pitch: number, velocity: number, on: boolean) {
     if (!on) return this.release(pitch, velocity);
-    if (!this.track || this.disposed) throw new Error('No active track');
+    if (!this.track || this.track !== this.session.focusedTrack.value || this.disposed) throw new Error('No active track');
     const trackId = this.track.id;
     const started = this.midi.sendMidiNote(this.session.uid, trackId, pitch, velocity, true);
     const hit = { pitch, trackId, started };
@@ -149,7 +173,9 @@ export class LunaAdapter {
       if (switched) this.engine.loadFromClips('', [], getBuiltInMap('gm')!);
       return;
     }
-    this.stops.push(state.onChange(this.changed),
+    const refresh = () => this.refreshView?.();
+    this.stops.push(track.name.onChange(refresh), ...clips.map(c => c.start.onChange(refresh)),
+      state.onChange(this.changed),
       track.effects.onAnyChange(this.changed, { props: ['pluginName'] }));
     for (const lane of lanes) this.stops.push(lane.clips.onAnyChange(this.changed, { props: ['clipType'] }));
     for (const clip of clips) this.stops.push(clip.midi.notes.onChange(this.changed));

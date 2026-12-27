@@ -1,0 +1,90 @@
+:root {
+  --luna-list-color-list-body: #1A1B1D;
+  --luna-list-color-border: #111314;
+  --luna-list-color-selected-row: #3D454B;
+  --luna-list-color-current: #FFBB00;
+  --luna-list-color-text-detail: #BAC3CA;
+  --luna-list-color-column-header: #2B2D2F;
+  --luna-list-size-radius: 3px;
+  --luna-list-size-row-height: 26px;
+  --label-width: min(165px, 38vw);
+  color-scheme: dark;
+  accent-color: var(--luna-list-color-current);
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--luna-list-color-list-body);
+  color: var(--luna-list-color-text-detail);
+  font: 700 11px/26px Helvetica, Arial, sans-serif;
+  user-select: none;
+}
+
+header, label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+header {
+  flex-wrap: wrap;
+  padding: 4px;
+  background: var(--luna-list-color-column-header);
+}
+
+strong { flex: 1 1 160px; }
+strong, button {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+button, select {
+  color: inherit;
+  font: inherit;
+  background: var(--luna-list-color-column-header);
+  border: 1px solid var(--luna-list-color-border);
+  border-radius: var(--luna-list-size-radius);
+  height: var(--luna-list-size-row-height);
+}
+
+button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  touch-action: none;
+}
+
+button:hover, button:active { background: var(--luna-list-color-selected-row); }
+button:active, [role=status] { color: var(--luna-list-color-current); }
+:focus-visible { outline: 1px solid var(--luna-list-color-current); outline-offset: -2px; }
+#zoom { width: 90px; }
+
+main {
+  flex: 1;
+  min-height: 90px;
+  position: relative;
+  overflow: auto;
+}
+
+#extent { position: absolute; height: 1px; }
+#labels { position: sticky; left: 0; width: var(--label-width); }
+#viewport {
+  position: sticky;
+  top: 0;
+  height: 0;
+  margin-left: var(--label-width);
+  left: var(--label-width);
+}
+
+canvas { display: block; touch-action: none; }
+#playhead {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  background: var(--luna-list-color-current);
+  pointer-events: none;
+}

@@ -1,0 +1,272 @@
+import type { GridModifier } from '../domain/transform';
+import type { LunaAdapter } from '../luna/lunaAdapter';
+import { visibleRows } from './rowFilter';
+import { beatX, dragDelta, hitDiamond, marquee, radius, rowHeight, rowY, xBeat, yRow, type Point } from './gridMath';
+
+type Hit = { id: string; row: number; beat: number; start: number; velocity: number };
+type Gesture = {
+  pointer: number;
+  origin: Point;
+  before: Set<string>;
+  anchor?: Hit;
+  earliest: number;
+  box?: ReturnType<typeof marquee>;
+  delta: number;
+};
+
+export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
+  const main = document.querySelector('main')!;
+  const canvas = document.querySelector('canvas')!;
+  const ctx = canvas.getContext('2d')!;
+  const labels = document.getElementById('labels')!;
+  const track = document.getElementById('track')!;
+  const extent = document.getElementById('extent')!;
+  const head = document.getElementById('playhead')!;
+  const input = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!;
+  const zoom = input('zoom');
+  const division = document.querySelector<HTMLSelectElement>('#division')!;
+  const modifier = document.querySelector<HTMLSelectElement>('#modifier')!;
+  const controller = new AbortController();
+  const options = { signal: controller.signal };
+  const selected = new Set<string>();
+  let trackId: string | undefined;
+  let hits: Hit[] = [];
+  let gesture: Gesture | undefined;
+  let movePending = false;
+  let held: { pointer: number; pitch: number } | undefined;
+  let frame = 0;
+  let end = 0;
+
+  function report(error: unknown) {
+    if (!options.signal.aborted) status.textContent = String(error);
+  }
+
+  const x = (beat: number) => beatX(beat, zoom.valueAsNumber);
+  const beat = (pixel: number) => xBeat(pixel, zoom.valueAsNumber);
+  const center = (hit: Hit) => ({ x: x(hit.beat), y: rowY(hit.row) });
+  const lines = (start: number, stop: number) => adapter.gridLines(start, stop,
+    division.value as '1_4' | '1_8' | '1_16' | '1_32' | '1_64', modifier.value as GridModifier);
+
+  function position() {
+    const left = x(adapter.playhead) - main.scrollLeft;
+    head.hidden = !trackId || left < 0 || left >= canvas.clientWidth;
+    head.style.transform = `translateX(${left}px)`;
+  }
+
+  function draw() {
+    frame = 0;
+    const width = main.clientWidth - labels.offsetWidth, height = main.clientHeight;
+    if (width <= 0 || !height) return;
+    const scale = window.devicePixelRatio;
+    canvas.style.width = width + 'px';
+    head.style.height = canvas.style.height = height + 'px';
+    const w = Math.round(width * scale), h = Math.round(height * scale);
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, w, h);
+    position();
+    if (!trackId) return;
+    const left = main.scrollLeft, top = main.scrollTop;
+    ctx.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
+    const start = beat(left), stop = beat(left + width);
+    function vertical(ticks: number[], color: string) {
+      ctx.fillStyle = color;
+      for (const tick of ticks) ctx.fillRect(Math.round(x(tick)), top, 1, height);
+    }
+    ctx.fillStyle = '#2B2D2F';
+    const bottom = Math.min(top + height, labels.offsetHeight);
+    for (let y = (yRow(top) + 1) * rowHeight; y <= bottom; y += rowHeight) {
+      ctx.fillRect(left, y - 1, width, 1);
+    }
+    vertical(lines(start, stop), '#2B2D2F');
+    vertical(adapter.gridLines(start, stop, 'beat'), '#3D454B');
+    vertical(adapter.gridLines(start, stop, 'bar'), '#AEB8C0');
+    for (const hit of hits) {
+      const active = selected.has(hit.id);
+      const px = x(hit.beat + (active && gesture ? gesture.delta : 0)), py = rowY(hit.row);
+      if (px < left - radius || px > left + width + radius || py < top - radius || py > top + height + radius) continue;
+      ctx.fillStyle = active ? '#FFBB00' : `rgba(229,245,255,${0.3 + hit.velocity / 182})`;
+      ctx.beginPath();
+      ctx.moveTo(px, py - radius);
+      ctx.lineTo(px + radius, py);
+      ctx.lineTo(px, py + radius);
+      ctx.lineTo(px - radius, py);
+      ctx.fill();
+    }
+    if (gesture?.box) {
+      const { x, y, width, height } = gesture.box;
+      ctx.strokeStyle = '#FFBB00';
+      ctx.strokeRect(x, y, width, height);
+    }
+  }
+
+  function redraw() {
+    if (!frame) frame = requestAnimationFrame(draw);
+  }
+
+  function release() {
+    if (held) void adapter.audition(held.pitch, 0, false).catch(report);
+    held = undefined;
+  }
+
+  function cancel() {
+    release();
+    if (!gesture) return;
+    gesture = undefined;
+    redraw();
+  }
+
+  function resize() {
+    extent.style.width = labels.offsetWidth + x(end + 4) + 'px';
+    redraw();
+  }
+
+  function refresh() {
+    cancel();
+    if (trackId !== adapter.trackId) {
+      selected.clear();
+      main.scrollTo(0, 0);
+      status.textContent = '';
+    }
+    trackId = adapter.trackId;
+    const map = adapter.engine.activeMap;
+    track.textContent = trackId ? `${adapter.trackName} · ${map.name}` : 'No focused track';
+    track.title = track.textContent;
+    const notes = trackId ? adapter.engine.getRenderedNotes() : [];
+    const rows = trackId ? visibleRows(map, notes, input('unmapped').checked, input('unused').checked) : [];
+    const indices = new Map(rows.map(({ pitch }, i) => [pitch, i]));
+    while (labels.childElementCount > rows.length) labels.lastChild!.remove();
+    rows.forEach(({ name, pitch }, i) => {
+      const button = labels.children[i] ?? labels.appendChild(document.createElement('button'));
+      if (button.textContent !== name) button.textContent = name;
+      button.setAttribute('title', name);
+      button.setAttribute('data-pitch', String(pitch));
+    });
+    const offsets = adapter.clipOffsets;
+    hits = [];
+    end = 0;
+    const visible = new Set<string>();
+    for (const { id, pitch, clipId, startBeats, velocity } of notes) {
+      const row = indices.get(pitch);
+      const beat = offsets.get(clipId)! + startBeats;
+      end = Math.max(end, beat);
+      if (row === undefined) continue;
+      hits.push({ id, row, beat, start: startBeats, velocity });
+      visible.add(id);
+    }
+    for (const id of selected) if (!visible.has(id)) selected.delete(id);
+    resize();
+  }
+
+  async function audition(button: HTMLButtonElement, pointer: number) {
+    held = { pointer, pitch: Number(button.dataset.pitch) };
+    await adapter.audition(held.pitch, 100, true);
+  }
+
+  labels.addEventListener('keydown', event => {
+    if (!(event.target instanceof HTMLButtonElement) || event.isComposing) return;
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    if (!held && !event.repeat) void audition(event.target, -1).catch(report);
+  }, options);
+  labels.addEventListener('keyup', event => {
+    if (held?.pointer === -1 && (event.key === ' ' || event.key === 'Enter')) release();
+  }, options);
+  labels.addEventListener('focusout', () => {
+    if (held?.pointer === -1) release();
+  }, options);
+  labels.addEventListener('pointerdown', event => {
+    if (!(event.target instanceof HTMLButtonElement) || event.button !== 0 || held) return;
+    event.target.setPointerCapture(event.pointerId);
+    void audition(event.target, event.pointerId).catch(report);
+  }, options);
+
+  function point(event: PointerEvent) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left + main.scrollLeft, y: event.clientY - rect.top + main.scrollTop };
+  }
+
+  canvas.addEventListener('pointerdown', event => {
+    if (!trackId || gesture || movePending || event.button !== 0) return;
+    const origin = point(event);
+    const row = yRow(origin.y);
+    const anchor = hits.find(hit => hit.row === row && hitDiamond(origin, center(hit)));
+    if (anchor && event.shiftKey && selected.delete(anchor.id)) return redraw();
+    if (!event.shiftKey && (!anchor || !selected.has(anchor.id))) selected.clear();
+    if (anchor) selected.add(anchor.id);
+    let earliest = Infinity;
+    for (const hit of hits) if (selected.has(hit.id)) earliest = Math.min(earliest, hit.start);
+    canvas.setPointerCapture(event.pointerId);
+    gesture = { pointer: event.pointerId, origin, anchor, earliest, before: new Set(selected), delta: 0 };
+    redraw();
+  }, options);
+
+  function move(event: PointerEvent) {
+    if (gesture?.pointer !== event.pointerId) return;
+    const p = point(event);
+    const { anchor, origin, earliest, before } = gesture;
+    if (anchor) {
+      const dx = p.x - origin.x;
+      const delta = dx / zoom.valueAsNumber;
+      const target = Math.max(0, anchor.beat + delta);
+      const grid = input('snap').checked ? lines(target - 2, target + 2) : [];
+      gesture.delta = Math.abs(dx) < 3 ? 0 : dragDelta(anchor.beat, delta, earliest, grid);
+    } else {
+      const box = gesture.box = marquee(origin, p);
+      for (const hit of hits) {
+        if (before.has(hit.id) || box.contains(center(hit))) selected.add(hit.id);
+        else selected.delete(hit.id);
+      }
+    }
+    redraw();
+  }
+
+  canvas.addEventListener('pointermove', move, options);
+  canvas.addEventListener('pointerup', async event => {
+    if (gesture?.pointer !== event.pointerId) return;
+    move(event);
+    const { delta, anchor } = gesture;
+    gesture = undefined;
+    if (delta) {
+      status.textContent = '';
+      movePending = true;
+      try {
+        await adapter.engine.moveNotes([...selected], delta);
+      } catch (error) {
+        report(error);
+      } finally {
+        movePending = false;
+      }
+    } else if (anchor && !event.shiftKey) {
+      selected.clear();
+      selected.add(anchor.id);
+    }
+  }, options);
+
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+    labels.addEventListener(type, event => {
+      if (held?.pointer === event.pointerId) release();
+    }, options);
+    if (type !== 'pointerup') canvas.addEventListener(type, cancel, options);
+  }
+  window.addEventListener('resize', resize, options);
+  window.addEventListener('blur', cancel, options);
+  document.addEventListener('visibilitychange', cancel, options);
+  main.addEventListener('scroll', redraw, options);
+  zoom.addEventListener('input', resize, options);
+  for (const field of [division, modifier]) field.addEventListener('change', redraw, options);
+  for (const id of ['unmapped', 'unused']) input(id).addEventListener('change', refresh, options);
+  const observer = new ResizeObserver(resize);
+  observer.observe(main);
+  const unsubscribe = adapter.subscribeView(refresh, position);
+  status.textContent = '';
+  refresh();
+  return () => {
+    controller.abort();
+    unsubscribe();
+    observer.disconnect();
+    cancel();
+    cancelAnimationFrame(frame);
+  };
+}
