@@ -1,5 +1,5 @@
 import { applyRemapDecisions, canonicalizeNotes, type RawNote } from '../domain/remapper';
-import { applyScopedTransforms, LUNA_TICKS_PER_BEAT } from '../domain/transform';
+import { applyScopedTransforms, LUNA_TICKS_PER_BEAT, scopeMatcher } from '../domain/transform';
 import type {
   CanonicalNote, DrumMap, HumanizeConfig, QuantizeConfig, RemapPlan, TrackDocument, TransformScope,
 } from '../domain/types';
@@ -13,6 +13,14 @@ type Decisions = Document['decisions'];
 type Input = RawNote & { muted: boolean };
 type Commit = (label: string, doc: Document, notes: ClipNote[]) => Promise<void>;
 export type ClipNote = ReturnType<typeof render>[number];
+
+function normalizeScope(scope: TransformScope): TransformScope {
+  switch (scope.kind) {
+    case 'track': return { kind: 'track' };
+    case 'clips': return { kind: 'clips', clipIds: [...new Set(scope.clipIds)].sort() };
+    case 'selection': return { kind: 'selection', noteIds: [...new Set(scope.noteIds)].sort() };
+  }
+}
 
 export function render(doc: Document) {
   const notes = applyScopedTransforms(doc.notes, doc.transforms);
@@ -54,15 +62,19 @@ export class TrackEngine {
     const bases = new Map(previous?.notes.map(n => [n.id, n]));
     const next = imported.map((note, i) => {
       const row = notes[i], last = old.get(note.id), base = bases.get(note.id);
-      if (!last || !base) return { ...note, userMuted: row.muted };
+      if (!previous) return { ...note, userMuted: row.muted };
+      if (!last || !base) return { ...note, userMuted: row.muted, manualTiming: true, manualVelocity: true };
       // Compare each column against the last render, never against the base.
       if (row.pitch === last.pitch) {
         note.articulationId = base.articulationId;
         note.originalMidi = base.originalMidi;
       }
-      if (Math.round(row.startBeats * LUNA_TICKS_PER_BEAT) === last.tick)
-        note.baseStartBeats = base.baseStartBeats;
-      if (row.velocity === last.velocity) note.baseVelocity = base.baseVelocity;
+      const moved = Math.round(row.startBeats * LUNA_TICKS_PER_BEAT) !== last.tick;
+      const velocityChanged = row.velocity !== last.velocity;
+      if (!moved) note.baseStartBeats = base.baseStartBeats;
+      if (!velocityChanged) note.baseVelocity = base.baseVelocity;
+      if (moved || base.manualTiming) note.manualTiming = true;
+      if (velocityChanged || base.manualVelocity) note.manualVelocity = true;
       return { ...note, userMuted: row.muted === last.muted ? base.userMuted : row.muted };
     });
     this.doc = {
@@ -106,12 +118,21 @@ export class TrackEngine {
   }
 
   private transform(entry: Document['transforms'][number]) {
-    const transforms = [...this.doc.transforms];
-    const index = transforms.findIndex(t =>
-      !!t.quantize === !!entry.quantize && JSON.stringify(t.scope) === JSON.stringify(entry.scope));
-    if (index < 0) transforms.push(entry);
-    else transforms[index] = entry;
-    return this.edit(entry.quantize ? 'Quantize' : 'Humanize', { transforms });
+    // Map replacement keeps the original position, including for legacy scopes.
+    const settings = new Map<string, typeof entry>();
+    for (const setting of [...this.doc.transforms, entry]) {
+      const scope = normalizeScope(setting.scope);
+      settings.set(JSON.stringify([!!setting.quantize, scope]), { ...setting, scope });
+    }
+    const matches = scopeMatcher(entry.scope);
+    const notes = this.doc.notes.map(note => {
+      if (!matches(note)) return note;
+      const next = { ...note };
+      if (entry.quantize || entry.humanize?.maxOffsetBeats) delete next.manualTiming;
+      if (entry.humanize?.maxVelocityChange) delete next.manualVelocity;
+      return next;
+    });
+    return this.edit(entry.quantize ? 'Quantize' : 'Humanize', { transforms: [...settings.values()], notes });
   }
 
   setQuantize(quantize: QuantizeConfig, scope: TransformScope = { kind: 'track' }) {

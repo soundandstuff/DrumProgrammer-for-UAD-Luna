@@ -135,3 +135,27 @@ it('follows restored revisions and a silent first-edit undo', async () => {
   await store.add('kit', 'state', saved);
   await vi.waitFor(() => expect(engine.document).toEqual(doc));
 });
+
+it('releases auditions on their original tracks, including pending starts at disposal', async () => {
+  const { adapter, engine, mock } = await setup();
+  const send = vi.spyOn(Luna.SendMidi.prototype, 'sendMidiNote').mockResolvedValue(undefined);
+  onTestFinished(() => send.mockRestore());
+  await adapter.audition(36, 90, true);
+  await adapter.audition(38, 90, true);
+  mock.addTrack('s', 'other', { trackType: 'instrument' });
+  mock.selectTrack('s', 'other');
+  await vi.waitFor(() => expect(engine.document.trackId).toBe('other'));
+  await adapter.audition(36, 0, false);
+  expect(send).toHaveBeenLastCalledWith('s', 'kit', 36, 0, false);
+
+  let finish!: () => void;
+  send.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  const start = adapter.audition(42, 90, true);
+  const disposed = adapter.dispose();
+  await Promise.resolve();
+  expect(send).not.toHaveBeenCalledWith('s', 'other', 42, 0, false);
+  finish();
+  await Promise.all([start, disposed]);
+  expect(send).toHaveBeenCalledWith('s', 'kit', 38, 0, false);
+  expect(send).toHaveBeenCalledWith('s', 'other', 42, 0, false);
+});

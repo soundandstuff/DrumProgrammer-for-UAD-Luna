@@ -63,7 +63,7 @@ function checkAmount(name: string, value: number, max = Infinity): void {
   }
 }
 
-function scopeMatcher(scope: TransformScope): (note: CanonicalNote) => boolean {
+export function scopeMatcher(scope: TransformScope): (note: CanonicalNote) => boolean {
   switch (scope.kind) {
     case 'track': return () => true;
     case 'clips': {
@@ -131,14 +131,14 @@ function renderNote(
 ): RenderedNote {
   let startBeats = note.baseStartBeats;
   let velocity = note.baseVelocity;
-  if (quantize?.strength) startBeats = quantizeStart(startBeats, quantize);
+  if (!note.manualTiming && quantize?.strength) startBeats = quantizeStart(startBeats, quantize);
 
   if (humanize && (humanize.maxOffsetBeats || humanize.maxVelocityChange)) {
     const random = noteRandom(humanize.seed, note.id);
     const timing = random() * 2 - 1;
     const dynamics = random() * 2 - 1;
-    startBeats += timing * humanize.maxOffsetBeats;
-    if (humanize.maxVelocityChange) {
+    if (!note.manualTiming) startBeats += timing * humanize.maxOffsetBeats;
+    if (!note.manualVelocity && humanize.maxVelocityChange) {
       const limit = Math.floor(humanize.maxVelocityChange);
       velocity = Math.round(velocity + dynamics * limit);
       velocity = Math.max(1, Math.min(127, velocity));

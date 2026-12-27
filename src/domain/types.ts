@@ -23,6 +23,8 @@ export interface CanonicalNote {
   baseStartBeats: number;
   durationBeats: number;
   baseVelocity: number;
+  manualTiming?: boolean;
+  manualVelocity?: boolean;
 }
 
 export interface QuantizeConfig {

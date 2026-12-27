@@ -25,3 +25,53 @@ it('edits canonical bases and reconciles external changes independently of scope
   engine.loadFromClips('kit', [{ ...rows[0], startBeats: 1, velocity: 55 }, rows[1]], gm);
   expect(engine.document.notes[0]).toMatchObject({ originalMidi: 35, baseStartBeats: 0.8, baseVelocity: 55 });
 });
+
+it('keeps external values through unrelated edits and reload until explicitly transformed', async () => {
+  const engine = new TrackEngine();
+  const gm = getBuiltInMap('gm')!;
+  const rows = ['a', 'b', 'c'].map(id => ({
+    id, clipId: 'kit', pitch: 36, channel: 9, muted: false,
+    startBeats: 0.3, velocity: 80, durationBeats: 0.1,
+  }));
+  const q = { gridBeats: 1, strength: 1, swing: 0 };
+  const h = { seed: 4, maxOffsetBeats: 0, maxVelocityChange: 20 };
+  engine.loadFromClips('kit', rows.slice(0, 2), gm);
+  await engine.setQuantize(q);
+  await engine.setHumanize(h);
+  const [a, b] = engine.getRenderedNotes();
+  expect(a.velocity).not.toBe(80);
+  const external = [{ ...a, startBeats: 0.4 }, { ...b, velocity: 55 }, rows[2]];
+  engine.loadFromClips('kit', external, gm);
+  const expected = [
+    { startBeats: 0.4, velocity: a.velocity, baseVelocity: 80 },
+    { startBeats: 0, velocity: 55, baseStartBeats: 0.3 },
+    { startBeats: 0.3, velocity: 80 },
+  ];
+  expect(engine.getRenderedNotes()).toMatchObject(expected);
+  await engine.setVelocities([{ id: 'c', velocity: 60 }]);
+  expected[2].velocity = 60;
+  expect(engine.getRenderedNotes()).toMatchObject(expected);
+  engine.loadFromClips('kit', engine.getRenderedNotes(), gm, JSON.parse(JSON.stringify(engine.document)));
+  expect(engine.getRenderedNotes()).toMatchObject(expected);
+  await engine.setHumanize(h);
+  expect(engine.getRenderedNotes()[0].startBeats).toBe(0.4);
+  expect(engine.getRenderedNotes()[1].velocity).not.toBe(55);
+  await engine.setQuantize(q, { kind: 'selection', noteIds: ['a'] });
+  expect(engine.getRenderedNotes().map(n => n.startBeats)).toEqual([0, 0, 0.3]);
+});
+
+it('replaces reordered legacy scopes in place without changing precedence', async () => {
+  const engine = new TrackEngine();
+  const gm = getBuiltInMap('gm')!;
+  const q = { gridBeats: 1, strength: 1, swing: 0 };
+  engine.loadFromClips('kit', [], gm);
+  const saved = engine.document;
+  saved.transforms.push({ scope: { kind: 'clips', clipIds: ['b', 'a', 'b'] }, quantize: q, humanize: null });
+  engine.loadFromClips('kit', [], gm, saved);
+  await engine.setQuantize(q);
+  await engine.setQuantize({ ...q, strength: 0 }, { kind: 'clips', clipIds: ['a', 'b', 'a'] });
+  expect(engine.document.transforms).toMatchObject([
+    { scope: { kind: 'clips', clipIds: ['a', 'b'] }, quantize: { strength: 0 } },
+    { scope: { kind: 'track' }, quantize: q },
+  ]);
+});

@@ -161,7 +161,17 @@ if (hit) {
 
 Pass an optional track, clips or selection scope as the second argument to
 `setQuantize` or `setHumanize`. Updating a setting keeps its position in
-the scope order. Use zero amounts to restore the edited bases.
+the scope order. Clip and note IDs form sets, so order and duplicates
+do not affect precedence. Use zero amounts to restore the edited bases.
+
+Timing and velocity edits in LUNA become new base values independently.
+New notes keep both entered values. For matching notes, `setQuantize`
+reapplies timing and `setHumanize` reapplies each property with a nonzero
+amount. Other edits leave these manual values intact.
+
+Audition releases go to the track where each note started, even after focus
+changes. Await `adapter.dispose()` to finish releasing all held notes.
+
 The `drum-programmer` storage context keeps the map, canonical notes, settings
 and decisions per track. The adapter matches replacement rows by clip, channel,
 pitch, timing and velocity because LUNA assigns new row IDs.

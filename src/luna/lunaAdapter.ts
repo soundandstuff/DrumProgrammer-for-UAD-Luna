@@ -2,6 +2,7 @@ import { detectBuiltInMapForPlugin, getBuiltInMap } from '../domain/builtInMaps'
 import { LUNA_TICKS_PER_BEAT as beat } from '../domain/transform';
 import { TrackEngine, render, type ClipNote, type Document } from '../engine/trackEngine';
 
+type Audition = { pitch: number; trackId: string; started: Promise<void>; stopping?: Promise<void> };
 type Bindings = Record<string, string>;
 type Saved = { revision: string; doc: Document; ids: Bindings };
 type Row = ReturnType<typeof read>[number];
@@ -50,6 +51,7 @@ export class LunaAdapter {
   readonly engine = new TrackEngine((...args) => this.commit(...args));
   private store: Luna.StorageContext;
   private midi: Luna.SendMidi;
+  private held = new Set<Audition>();
   private clips: Luna.Clip[] = [];
   private ids: Bindings = {};
   private track?: Luna.Track;
@@ -80,11 +82,26 @@ export class LunaAdapter {
   dispose() {
     this.disposed = true;
     this.stops.splice(0).forEach(stop => stop());
+    return this.release().catch(console.error);
   }
 
   audition(pitch: number, velocity: number, on: boolean) {
+    if (!on) return this.release(pitch, velocity);
     if (!this.track || this.disposed) throw new Error('No active track');
-    return this.midi.sendMidiNote(this.session.uid, this.track.id, pitch, velocity, on);
+    const trackId = this.track.id;
+    const started = this.midi.sendMidiNote(this.session.uid, trackId, pitch, velocity, true);
+    const hit = { pitch, trackId, started };
+    this.held.add(hit);
+    started.catch(() => this.held.delete(hit));
+    return started;
+  }
+
+  private async release(pitch?: number, velocity = 0) {
+    const hits = [...this.held].filter(hit => pitch === undefined || hit.pitch === pitch);
+    // Disposal also waits for releases already queued behind a pending note-on.
+    await Promise.all(hits.map(hit => hit.stopping ??= hit.started
+      .then(() => this.midi.sendMidiNote(this.session.uid, hit.trackId, hit.pitch, velocity, false))
+      .finally(() => this.held.delete(hit))));
   }
 
   private changed = () => {
