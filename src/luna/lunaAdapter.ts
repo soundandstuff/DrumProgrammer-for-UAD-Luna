@@ -60,6 +60,8 @@ export class LunaAdapter {
   private disposed = false;
   private writing = false;
   private revision?: string;
+  private history = new Set<string>();
+  private focusChanged = false;
   private undoUid?: string | null;
   private snapshot = '';
   private work = Promise.resolve();
@@ -79,18 +81,21 @@ export class LunaAdapter {
       Math.ceil(end * beat), division, modifier).map(tick => tick / beat);
   }
 
-  subscribeView(refresh: () => void, position: () => void) {
+  subscribeView(refresh: () => void, position: () => void, report: (error: unknown) => void) {
     const transport = this.session.transport;
     const stops = [transport.location, transport.playing, transport.playStart].map(p => p.onChange(position));
     stops.push(this.session.musical.timeline.onChange(refresh), this.engine.subscribe(refresh),
       this.session.focusedTrack.onChange(refresh));
+    this.report = report;
     this.refreshView = refresh;
     return () => {
+      this.report = console.error;
       this.refreshView = undefined;
       stops.forEach(stop => stop());
     };
   }
 
+  private report: (error: unknown) => void = console.error;
   private refreshView?: () => void;
 
   private playlists(track?: Luna.Track) {
@@ -98,7 +103,8 @@ export class LunaAdapter {
   }
 
   async start() {
-    await this.session.playlists.load();
+    await Promise.all([this.session.playlists.load(), this.session.undoHistory.load()]);
+    for (const entry of this.session.undoHistory.items) this.history.add(entry.id);
     this.work = this.sync();
     await this.work;
   }
@@ -128,9 +134,15 @@ export class LunaAdapter {
       .finally(() => this.held.delete(hit))));
   }
 
+  private onFocus = () => {
+    this.focusChanged = true;
+    if (this.engine.pendingPlan) this.engine.preview();
+    this.changed();
+  };
+
   private changed = () => {
     if (!this.writing && !this.disposed)
-      this.work = this.work.then(() => this.sync()).catch(console.error);
+      this.work = this.work.then(() => this.sync()).catch(error => { if (!this.disposed) this.report(error); });
   };
 
   private async refreshState(trackId: string) {
@@ -150,7 +162,7 @@ export class LunaAdapter {
     await Promise.all([track?.effects.load(), ...lanes.map(p => p.clips.load())]);
     const clips = midiClips(lanes);
     await Promise.all(clips.map(c => c.midi.ready()));
-    const switched = track !== this.track;
+    const switched = this.focusChanged || track !== this.track;
     const undoUid = session.undoUid.value;
     if (track && (switched || undoUid !== this.undoUid)) await this.refreshState(track.id);
     const state = track && this.store.value<Saved>(track.id, 'state');
@@ -161,12 +173,17 @@ export class LunaAdapter {
       await session.client.settled();
     }
     if (this.disposed || this.writing) return;
-    if (track !== session.focusedTrack.value || undoUid !== session.undoUid.value ||
+    if ((!switched && this.focusChanged) || track !== session.focusedTrack.value || undoUid !== session.undoUid.value ||
         saved?.revision !== state?.value?.revision) return this.sync();
     this.stops.splice(0).forEach(stop => stop());
-    this.stops.push(session.focusedTrack.onChange(this.changed), session.undoUid.onChange(this.changed),
+    this.stops.push(session.focusedTrack.onChange(this.onFocus), session.undoUid.onChange(this.changed),
       session.playlists.onAnyChange(this.changed, { props: ['trackUid'] }));
+    // A new edit also advances undoUid. Only revisiting an entry is history navigation.
+    const replay = undoUid !== this.undoUid && (!undoUid || this.history.has(undoUid) || session.canRedo.value);
+    if (undoUid) this.history.add(undoUid);
     this.undoUid = undoUid;
+    this.focusChanged = false;
+    if (replay && this.engine.pendingPlan) this.engine.preview();
     this.track = track;
     const clipsChanged = clips.length !== this.clips.length || clips.some((clip, i) => clip !== this.clips[i]);
     this.clips = clips;
@@ -186,19 +203,23 @@ export class LunaAdapter {
     const rows = read(clips);
     const snapshot = JSON.stringify(rows);
     if (restore || snapshot !== this.snapshot) {
+      // Undoing the first switch removes the saved document, but leaves the new plugin loaded.
+      const original = restore && !switched && !saved && this.engine.sourceMapId;
+      const source = original ? getBuiltInMap(original) : map;
       const expected = restore ? (saved ? render(saved.doc) : []) : this.engine.getRenderedNotes();
       this.ids = bind(rows, restore ? saved?.ids ?? {} : this.ids, expected);
       this.revision = saved?.revision;
       this.snapshot = snapshot;
       this.engine.loadFromClips(track.id, rows.map(r => ({
         ...r, id: this.ids[r.key], startBeats: r.tick / beat,
-      })), map ?? getBuiltInMap('gm')!, restore ? saved?.doc ?? null : undefined);
+      })), source ?? getBuiltInMap('gm')!, restore ? saved?.doc ?? null : undefined);
     } else if (clipsChanged) refresh();
-    if (restore || plugin !== this.plugin) {
-      if (map && map.id !== this.engine.activeMapId) this.engine.preview(map);
+    const changed = plugin !== this.plugin;
+    this.plugin = plugin;
+    if (changed && !restore && !replay) {
+      if (map && map.id !== this.engine.activeMapId) await this.engine.requestMapSwitch(map);
       else if (this.engine.pendingPlan) this.engine.preview();
     }
-    this.plugin = plugin;
   }
 
   private async commit(label: string, doc: Document, notes: ClipNote[]) {

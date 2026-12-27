@@ -1,8 +1,8 @@
 # Drum Programmer for UAD LUNA
 
 Drum Programmer is a LUNA editor add-on by soundandstuff for writing drum MIDI
-and moving parts between drum libraries. The grid editor takes inspiration
-from Superior Drummer 3 and targets rock, post-rock, punk, hardcore, prog and metal.
+and moving parts between drum libraries. The grid editor targets rock,
+post-rock, punk, hardcore, prog and metal.
 
 ## Drum grid
 
@@ -19,6 +19,31 @@ rectangle. Drag a selected hit horizontally to move the group. **Snap** aligns
 the grabbed hit to the chosen division and modifier. Turn it off for free moves.
 The group stops when any hit reaches its clip start. Wait for LUNA to finish
 each move before dragging again. Use LUNA undo to revert.
+
+## Switching drum maps
+
+Choose a drum map in the toolbar to remap all MIDI clips on the focused track.
+Changing the instrument on that track also selects its map if the plugin is
+recognized. Opening a session or returning to a track recalls its saved map.
+
+When every hit has a match, the switch saves immediately. Otherwise the
+**Unmatched articulations** panel lists only the missing sounds used in the
+part. Review the note counts and choose an action for each row.
+
+- **Redirect** sends the hits to a target articulation. Review the suggested
+  match or choose another one.
+- **Mute** silences the hits.
+- **Keep Pitch** retains each original MIDI pitch. This is the default when
+  there is no suggestion.
+
+**Apply** saves the switch and remembers your choices for this track and
+target map. **Cancel** leaves the MIDI and active map unchanged. Changing
+tracks discards unapplied choices.
+
+Use **Import Map** to add a local CSV or JSON file in the [formats below](#drum-map-formats).
+Each import gets a new ID. CSV maps use the filename without its extension.
+Select the imported map in the toolbar to use it. Imported maps remain
+available across sessions on this computer.
 
 ## Linked velocity lane
 
@@ -218,9 +243,10 @@ The `drum-programmer` storage context keeps the map, canonical notes, settings
 and decisions per track. The adapter matches replacement rows by clip, channel,
 pitch, timing and velocity because LUNA assigns new row IDs.
 
-Instrument changes preview a `pendingPlan`. Explicit `requestMapSwitch(map)`
-returns unresolved groups. Pass their sources, target map ID and choices to
-`applyUnmatchedDecisions`. The switch writes only when all groups are resolved.
+The picker and recognized instrument changes use `requestMapSwitch(map)`.
+For unresolved groups, TrackEngine exposes `pendingPlan` and `pendingMap`.
+Pass choices to `applyUnmatchedDecisions` or call `preview()` to cancel.
+MapStore keeps custom maps in the global `drum-programmer-maps` context.
 
 SDK 3.1.4 exposes replacement row IDs after the transaction and has no mute
 flag on `addNotes`. Moving or repitching a muted hit therefore needs a separate
@@ -236,4 +262,4 @@ mute undo step. Incomplete notes cannot be rewritten.
 | 4 | TrackEngine, LunaAdapter and session storage |
 | 5 | Drum grid, instrument labels, audition, two levels of unused-note hiding and snapped or free moves for single notes and groups |
 | 6 | Linked velocity lane below the grid and transform controls for tracks, clips and selections |
-| 7 | Automatic background library switching, unmatched articulation decisions and live LUNA testing |
+| 8 | Map picker, local imports, automatic switching and inline unmatched articulation decisions |

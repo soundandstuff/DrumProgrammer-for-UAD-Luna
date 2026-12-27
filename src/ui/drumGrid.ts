@@ -1,3 +1,6 @@
+import { BUILT_IN_MAPS } from '../domain/builtInMaps';
+import type { MapStore } from '../luna/mapStore';
+import { mountRemapPanel } from './remapPanel';
 import type { GridModifier } from '../domain/transform';
 import type { LunaAdapter } from '../luna/lunaAdapter';
 import { mountVelocityLane } from './velocityLane';
@@ -9,7 +12,7 @@ type Owner = 'grid' | 'velocity' | 'slider';
 export type EditLock = {
   begin(owner: Owner): boolean;
   end(): void;
-  commit(edit: () => Promise<void>): Promise<void>;
+  commit(edit: () => Promise<unknown>): Promise<void>;
 };
 
 type Hit = { clipId: string; id: string; row: number; beat: number; start: number; velocity: number };
@@ -23,7 +26,7 @@ type Gesture = {
   delta: number;
 };
 
-export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
+export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapStore) {
   const main = document.querySelector('main')!;
   const canvas = document.querySelector('canvas')!;
   const ctx = canvas.getContext('2d')!;
@@ -46,26 +49,79 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
   let frame = 0;
   let end = 0;
 
+  const { engine } = adapter;
+  const tools = document.createElement('div');
+  tools.id = 'maps';
+  tools.innerHTML = `<select aria-label="Drum map"></select><button>Import Map</button>
+    <input hidden type="file" accept=".csv,.json">`;
+  track.after(tools);
+  const picker = tools.querySelector('select')!;
+  const file = tools.querySelector('input')!;
+  let maps = BUILT_IN_MAPS;
+  function updatePicker() {
+    const active = trackId && engine.activeMap;
+    const available = active && !maps.some(m => m.id === active.id) ? [...maps, active] : maps;
+    picker.replaceChildren(...available.map(map => {
+      const option = document.createElement('option');
+      option.value = map.id;
+      option.textContent = map.name;
+      return option;
+    }));
+    picker.value = active ? active.id : '';
+  }
+
+  async function catalog(upload?: File) {
+    try {
+      const custom = await (upload ? store.importFile(upload) : store.load());
+      if (options.signal.aborted) return;
+      maps = [...BUILT_IN_MAPS, ...custom];
+      updatePicker();
+      if (upload) status.textContent = 'Imported ' + custom.at(-1)!.name;
+    } catch (error) {
+      report((upload ? 'Map import failed' : 'Cannot load drum maps') + ' — ' + error);
+    }
+  }
+  tools.querySelector('button')!.addEventListener('click', () => file.click(), options);
+  file.addEventListener('change', () => {
+    const upload = file.files?.[0];
+    file.value = '';
+    if (upload) void catalog(upload);
+  }, options);
+  picker.addEventListener('change', () => {
+    const map = maps.find(m => m.id === picker.value);
+    picker.value = engine.activeMapId;
+    if (map) void lock.commit(() => engine.requestMapSwitch(map));
+  }, options);
+
+  function blocking() {
+    return !!owner || engine.saving || !trackId || options.signal.aborted;
+  }
+
+  function updateLock() {
+    transforms.bar.disabled = engine.saving || (!!owner && owner !== 'slider');
+    picker.disabled = remap.panel.disabled = blocking();
+  }
+
   const lock: EditLock = {
     begin(source) {
-      if (!trackId || owner || options.signal.aborted) return false;
+      if (blocking()) return false;
       // Hit-test the lane against the latest viewport and selection.
       if (source === 'velocity' && frame) {
         cancelAnimationFrame(frame);
         draw();
       }
       owner = source;
-      transforms.bar.disabled = source !== 'slider';
+      updateLock();
       return true;
     },
     end() {
       owner = undefined;
-      transforms.bar.disabled = false;
+      updateLock();
     },
     async commit(edit) {
-      if (owner || !trackId || options.signal.aborted) return;
+      if (blocking()) return;
       owner = 'pending';
-      transforms.bar.disabled = true;
+      updateLock();
       status.textContent = '';
       try {
         await edit();
@@ -73,13 +129,16 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
         report(error);
         if (!options.signal.aborted) refresh();
       } finally {
-        lock.end();
+        if (!options.signal.aborted) lock.end();
       }
     },
   };
   const transforms = mountTransformBar(main, lock,
     (config, scope) => adapter.engine.setQuantize(config, scope),
     (config, scope) => adapter.engine.setHumanize(config, scope), options.signal);
+  const remap = mountRemapPanel(main,
+    choices => lock.commit(() => engine.applyUnmatchedDecisions(choices)),
+    () => { if (!blocking()) engine.preview(); }, options.signal);
   const velocityLane = mountVelocityLane(main, lock,
     () => hits.filter(hit => selected.has(hit.id)),
     updates => adapter.engine.setVelocities(updates), options.signal);
@@ -200,7 +259,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
     }
     trackId = adapter.trackId;
     const map = adapter.engine.activeMap;
-    track.textContent = trackId ? `${adapter.trackName} · ${map.name}` : 'No focused track';
+    track.textContent = trackId ? adapter.trackName ?? '' : 'No focused track';
+    updatePicker();
+    remap.update(map, trackId ? engine.pendingMap : undefined, trackId ? engine.pendingPlan?.unmatched : []);
+    updateLock();
     track.title = track.textContent;
     const notes = trackId ? adapter.engine.getRenderedNotes() : [];
     const rows = trackId ? visibleRows(map, notes, input('unmapped').checked, input('unused').checked) : [];
@@ -326,10 +388,12 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
   for (const id of ['unmapped', 'unused']) input(id).addEventListener('change', refresh, options);
   const observer = new ResizeObserver(resize);
   observer.observe(main);
-  const unsubscribe = adapter.subscribeView(refresh, position);
+  const unsubscribe = adapter.subscribeView(refresh, position, report);
   status.textContent = '';
   refresh();
+  void catalog();
   return () => {
+    tools.remove();
     controller.abort();
     unsubscribe();
     observer.disconnect();
