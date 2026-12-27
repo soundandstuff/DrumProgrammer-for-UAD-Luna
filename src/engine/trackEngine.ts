@@ -1,6 +1,6 @@
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { applyRemapDecisions, canonicalizeNotes, type RawNote } from '../domain/remapper';
-import { applyScopedTransforms, LUNA_TICKS_PER_BEAT, scopeMatcher } from '../domain/transform';
+import { applyScopedTransforms, LUNA_TICKS_PER_BEAT, scopeMatcher, type RenderedNote } from '../domain/transform';
 import type {
   CanonicalNote, DrumMap, HumanizeConfig, QuantizeConfig, RemapPlan, TrackDocument, TransformScope,
 } from '../domain/types';
@@ -162,7 +162,7 @@ export class TrackEngine {
       values.has(n.id) ? { ...n, baseVelocity: values.get(n.id)!, manualVelocity: true } : n) });
   }
 
-  private transform(entry: Document['transforms'][number]) {
+  private transformPatch(entry: Document['transforms'][number]) {
     // Map replacement keeps the original position, including for legacy scopes.
     const settings = new Map<string, typeof entry>();
     for (const setting of [...this.doc.transforms, entry]) {
@@ -177,15 +177,20 @@ export class TrackEngine {
       if (entry.humanize?.maxVelocityChange) delete next.manualVelocity;
       return next;
     });
-    return this.edit(entry.quantize ? 'Quantize' : 'Humanize', { transforms: [...settings.values()], notes });
+    return { transforms: [...settings.values()], notes };
   }
 
   setQuantize(quantize: QuantizeConfig, scope: TransformScope = { kind: 'track' }) {
-    return this.transform({ scope, quantize, humanize: null });
+    return this.edit('Quantize', this.transformPatch({ scope, quantize, humanize: null }));
   }
 
   setHumanize(humanize: HumanizeConfig, scope: TransformScope = { kind: 'track' }) {
-    return this.transform({ scope, humanize, quantize: null });
+    return this.edit('Humanize', this.transformPatch({ scope, humanize, quantize: null }));
+  }
+
+  previewHumanize(humanize: HumanizeConfig, scope: TransformScope = { kind: 'track' }): RenderedNote[] {
+    const { notes, transforms } = this.transformPatch({ scope, humanize, quantize: null });
+    return applyScopedTransforms(notes, transforms);
   }
 
   preview(map?: DrumMap, decisions = this.doc.decisions) {

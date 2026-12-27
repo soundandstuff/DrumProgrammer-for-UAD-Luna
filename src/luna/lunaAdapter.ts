@@ -87,16 +87,32 @@ export class LunaAdapter {
   get clipOffsets() { return new Map(this.clips.map(c => [c.id, (c.start.value ?? 0) / beat])); }
   get playhead() { return this.session.transport.tick / beat; }
 
+  get selectedClipIds(): string[] {
+    const context = this.session.context;
+    const start = context.selectionStart.value, stop = context.selectionStop.value;
+    if (!this.track || start == null || stop == null || stop <= start) return [];
+    const selected = context.selectionPlaylists.value;
+    const lanes = this.playlists(this.track);
+    if (!selected?.length && !context.selectionTracks.value?.includes(this.track.id)) return [];
+    const clips = midiClips(selected?.length ? lanes.filter(lane => selected.includes(lane.id)) : lanes);
+    return clips.filter(clip => {
+      const from = clip.start.value, to = clip.stop.value;
+      return from != null && to != null && from < stop && start < to;
+    }).map(clip => clip.id);
+  }
+
   gridLines(start: number, end: number, division: Luna.GridValue, modifier: Luna.GridModifier = 'normal') {
     return this.session.musical.timeline.gridTicks(Math.max(0, Math.floor(start * beat)),
       Math.ceil(end * beat), division, modifier).map(tick => tick / beat);
   }
 
   subscribeView(refresh: () => void, position: () => void, report: (error: unknown) => void) {
-    const transport = this.session.transport;
+    const { transport, context } = this.session;
     const stops = [transport.location, transport.playing, transport.playStart].map(p => p.onChange(position));
     stops.push(this.session.musical.timeline.onChange(refresh), this.engine.subscribe(refresh),
-      this.session.focusedTrack.onChange(refresh));
+      this.session.focusedTrack.onChange(refresh),
+      context.selectionStart.onChange(refresh), context.selectionStop.onChange(refresh),
+      context.selectionPlaylists.onChange(refresh), context.selectionTracks.onChange(refresh));
     this.report = report;
     this.refreshView = refresh;
     return () => {
@@ -256,8 +272,8 @@ export class LunaAdapter {
           for (const r of before) {
             if (r.clipId !== clip.id) continue;
             const n = target.get(ids[r.key])!;
-            if (shape(n) !== shape(r)) {
-              if (!r.durationBeats) throw new Error('Cannot rewrite an incomplete note');
+            // Without a note-off only in-place edits are safe.
+            if (r.durationBeats && shape(n) !== shape(r)) {
               remove.push(r.note);
               add.push(addition(n));
               delete ids[r.key];
@@ -291,7 +307,7 @@ export class LunaAdapter {
       const bound = bind(rows, ids, notes);
       if (rows.length !== notes.length || rows.some(r => {
         const n = target.get(bound[r.key]);
-        return !n || shape(n) !== shape(r) || n.velocity !== r.velocity || (r.muted && !n.muted);
+        return !n || (r.durationBeats && shape(n) !== shape(r)) || n.velocity !== r.velocity || (r.muted && !n.muted);
       })) throw new Error('LUNA did not apply the MIDI edit');
       // addNotes cannot set enabled, and new row IDs are hidden until commit.
       for (const clip of touched) {
@@ -329,7 +345,7 @@ export class LunaAdapter {
       const added = new Set(replaced.map(r => shape(target.get(this.ids[r.key])!)));
       const remove = current.filter(r => !retained[r.key] && added.has(shape(r)));
       const kept = new Map(current.filter(r => !remove.includes(r)).map(r => [r.key, r]));
-      const missing = old.filter(r => !kept.has(r.key));
+      const missing = old.filter(r => r.durationBeats && !kept.has(r.key));
       const velocities = old.filter(r => kept.has(r.key) && kept.get(r.key)!.velocity !== r.velocity);
       await this.session.transaction('Drum Programmer: Restore notes', async () => {
         if (remove.length) await clip.midi.deleteNotes(remove.map(r => r.note));

@@ -6,6 +6,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Scope** follows selected hits, then MIDI clips in the LUNA timeline
+  selection, then the track. Manual choices persist until the selection or track changes.
+- **Humanize Vel** now ranges from ±0 to ±30 and previews velocity handles,
+  **Note Vel** and optional hit colors while dragging.
+
 - **Velocity Colors** applies the velocity lane’s color scale to drum hits and
   outlines selected diamonds in white. The toolbar remembers the choice locally.
 
@@ -50,6 +55,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   edits, live audition and MockEngine integration tests.
 
 ### Fixed
+
+- Zoom keeps the center beat in view after horizontal scrolling.
+- Notes with missing note-offs or zero length no longer block transforms
+  on other hits. Their timing and pitch stay unchanged.
 
 - Session updates preserve fractional beats as JSON text to avoid the four-second
   `set field` timeout. Older session data remains readable.

@@ -3,7 +3,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { LunaAdapter } from './lunaAdapter';
 
-async function setup(pitches = [42, 120]) {
+async function setup(pitches = [42, 120], incomplete = false) {
   vi.stubGlobal('Luna', Luna);
   const mock = new Luna.MockEngine({ holdBatchPushes: true });
   mock.addSession('s', { name: 'Demo', tracks: [] });
@@ -20,6 +20,7 @@ async function setup(pitches = [42, 120]) {
     pitch, tick: Luna.TICKS_PER_BEAT * (i + 0.3), lengthTicks: 1000, velocity: 83, channel: 9,
   })));
   await clip.midi.ready();
+  if (incomplete) await clip.addMidi([{ tick: 2 * Luna.TICKS_PER_BEAT, status: 0x99, data1: 38, data2: 83 }]);
   await mock.settled();
   const adapter = new LunaAdapter(session);
   onTestFinished(async () => {
@@ -240,4 +241,38 @@ it('reopens a reset instrument name without reviving cached overrides or editing
   await reopened.start();
   expect(reopened.engine.document.customNames).toEqual({});
   expect(midi.notes.items[0]).toEqual(original);
+});
+
+it('humanizes complete notes without rewriting a note that has no note-off', async () => {
+  const { engine, midi } = await setup([36, 42], true);
+  const [kick, hat, incomplete] = midi.notes.items;
+  expect(incomplete.stopTick).toBeUndefined();
+  await engine.setHumanize({ seed: 4, maxOffsetBeats: 0.02, maxVelocityChange: 0 });
+  const notes = midi.notes.items;
+  expect(notes[0].startTick).not.toBe(kick.startTick);
+  expect(notes[1].startTick).not.toBe(hat.startTick);
+  expect(notes[2]).toEqual(incomplete);
+});
+
+it('matches timeline clips by playlist first, then track, excluding the stop boundary', async () => {
+  const { adapter, session, track, mock, client } = await setup();
+  const lane = session.playlistFor(track)!;
+  const clip = lane.clips.items[0];
+  const path = session.context.path;
+  mock.setValue(path, 'selection_start', 0);
+  mock.setValue(path, 'selection_stop', Luna.TICKS_PER_BEAT);
+  mock.setValue(path, 'selection_tracks', [track.id]);
+  await mock.settled();
+  await client.settled();
+  expect(adapter.selectedClipIds).toEqual([clip.id]);
+  mock.setValue(path, 'selection_playlists', ['other']);
+  await mock.settled();
+  await client.settled();
+  expect(adapter.selectedClipIds).toEqual([]);
+  mock.setValue(path, 'selection_playlists', [lane.id]);
+  mock.setValue(path, 'selection_stop', clip.stop.value! + 1);
+  mock.setValue(path, 'selection_start', clip.stop.value);
+  await mock.settled();
+  await client.settled();
+  expect(adapter.selectedClipIds).toEqual([]);
 });

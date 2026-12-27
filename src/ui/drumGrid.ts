@@ -10,7 +10,7 @@ import { mountVelocityLane } from './velocityLane';
 import { mountTransformBar } from './transformBar';
 import { mountInstrumentLabels } from './instrumentLabels';
 import { visibleRows } from './rowFilter';
-import { beatX, dragDelta, hitDiamond, marquee, radius, rowHeight, rowY, xBeat, yRow, type Point } from './gridMath';
+import { beatX, dragDelta, hitDiamond, marquee, radius, rowHeight, rowY, xBeat, yRow, zoomScrollLeft, type Point } from './gridMath';
 
 type Owner = 'grid' | 'velocity' | 'slider' | 'rename';
 export type EditLock = {
@@ -50,6 +50,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const selected = new Set<string>();
   let trackId: string | undefined;
   let hits: Hit[] = [];
+  let previewVelocities: Map<string, number> | undefined;
+  const velocityOf = (hit: Hit) => previewVelocities?.get(hit.id) ?? hit.velocity;
   let gesture: Gesture | undefined;
   let owner: Owner | 'pending' | undefined;
   let held: { pointer: number; pitch: number } | undefined;
@@ -165,18 +167,26 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal);
   const transforms = mountTransformBar(main, lock,
     (config, scope) => adapter.engine.setQuantize(config, scope),
-    (config, scope) => adapter.engine.setHumanize(config, scope), options.signal);
+    (config, scope) => adapter.engine.setHumanize(config, scope), options.signal,
+    (config, scope) => {
+      previewVelocities = config
+        ? new Map(engine.previewHumanize(config, scope).map(note => [note.id, note.velocity]))
+        : undefined;
+      velocityLane.readout();
+      draw();
+    });
   const remap = mountRemapPanel(main,
     choices => lock.commit(() => engine.applyUnmatchedDecisions(choices)),
     () => { if (!blocking()) engine.preview(); }, options.signal);
   const velocityLane = mountVelocityLane(main, canvas, lock,
-    () => hits.filter(hit => selected.has(hit.id)),
+    () => hits.filter(hit => selected.has(hit.id)).map(hit => ({ id: hit.id, velocity: velocityOf(hit) })),
     updates => adapter.engine.setVelocities(updates), options.signal);
 
   function updateBar() {
     velocityLane.readout();
     transforms.update({
       trackId, selected, clips: trackId ? adapter.clipOffsets : new Map(),
+      lunaSelectedClips: new Set(trackId ? adapter.selectedClipIds : []),
       selectedClips: new Set(hits.filter(hit => selected.has(hit.id)).map(hit => hit.clipId)),
       settings: trackId ? adapter.engine.transforms : [],
     });
@@ -233,10 +243,11 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       const active = selected.has(hit.id);
       const px = x(hit.beat + (active && gesture ? gesture.delta : 0)), py = rowY(hit.row);
       if (px < left - radius || px > left + width + radius) continue;
-      stems.push({ id: hit.id, velocity: hit.velocity, active, x: px - left });
+      const velocity = velocityOf(hit);
+      stems.push({ id: hit.id, velocity, active, x: px - left });
       if (py < top - radius || py > top + height + radius) continue;
-      ctx.fillStyle = colors.checked ? velocityColor(hit.velocity)
-        : active ? '#FFBB00' : `rgba(229,245,255,${0.3 + hit.velocity / 182})`;
+      ctx.fillStyle = colors.checked ? velocityColor(velocity)
+        : active ? '#FFBB00' : `rgba(229,245,255,${0.3 + velocity / 182})`;
       ctx.beginPath();
       ctx.moveTo(px, py - radius);
       ctx.lineTo(px + radius, py);
@@ -270,13 +281,21 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   const zoomSlider = bindSlider(document.getElementById('zoom')!, options.signal, {
     label: 'Zoom', min: 16, max: 384, value: zoom, format: v => v + ' pixels per beat',
-    preview: v => { zoom = v; resize(); },
+    preview: nextZoom => {
+      const width = Math.max(0, main.clientWidth - labels.offsetWidth);
+      const nextScrollLeft = zoomScrollLeft(main.scrollLeft, width, zoom, nextZoom);
+      zoom = nextZoom;
+      extent.style.width = labels.offsetWidth + x(end + 4) + 'px';
+      main.scrollLeft = nextScrollLeft;
+      draw();
+    },
   });
 
   function cancel() {
     release();
     velocityLane.cancel();
     transforms.cancel();
+    previewVelocities = undefined;
     finishGridGesture();
   }
 

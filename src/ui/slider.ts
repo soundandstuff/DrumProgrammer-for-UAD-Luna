@@ -5,8 +5,10 @@ type SliderOptions = {
   min: number;
   max: number;
   value: number;
+  output?: HTMLOutputElement;
   format?: (value: number) => string;
   preview?: (value: number) => void;
+  onPreviewEnd?: () => void;
   lock?: EditLock;
   save?: (value: number) => void;
 };
@@ -18,14 +20,16 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
   root.setAttribute('aria-label', config.label);
   root.setAttribute('aria-valuemin', String(min));
   root.setAttribute('aria-valuemax', String(max));
-  let value = Math.round(config.value);
+  let value = Math.max(min, Math.min(max, Math.round(config.value)));
   let disabled = false;
   let drag: { pointer: number; before: number; listeners: AbortController } | undefined;
 
   function render() {
     root.style.setProperty('--position', (value - min) * 100 / (max - min) + '%');
     root.setAttribute('aria-valuenow', String(value));
-    root.setAttribute('aria-valuetext', format(value));
+    const text = format(value);
+    root.setAttribute('aria-valuetext', text);
+    if (config.output) config.output.textContent = text;
   }
 
   function update(next: number) {
@@ -43,8 +47,9 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
     listeners.abort();
     if (root.hasPointerCapture(pointer)) root.releasePointerCapture(pointer);
     if (cancelled) update(before);
+    if (cancelled || value === before) config.onPreviewEnd?.();
     lock?.end();
-    if (value !== before) config.save?.(value);
+    if (!cancelled && value !== before) config.save?.(value);
   }
 
   function cancel() { finish(true); }
@@ -94,7 +99,8 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
     event.stopPropagation();
     const before = value;
     update(keys[event.key]);
-    if (value !== before) config.save?.(value);
+    if (value === before) config.onPreviewEnd?.();
+    else config.save?.(value);
   }, { signal });
   signal.addEventListener('abort', cancel, { once: true });
   render();

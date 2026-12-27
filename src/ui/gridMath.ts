@@ -5,6 +5,12 @@ export const yRow = (y: number) => Math.floor(y / rowHeight);
 export const beatX = (beat: number, zoom: number) => radius + beat * zoom;
 export const xBeat = (x: number, zoom: number) => (x - radius) / zoom;
 
+export function zoomScrollLeft(scrollLeft: number, viewportWidth: number, oldZoom: number, newZoom: number): number {
+  if (scrollLeft <= 0 || viewportWidth <= 0) return 0;
+  const anchorBeat = xBeat(scrollLeft + viewportWidth / 2, oldZoom);
+  return Math.max(0, beatX(anchorBeat, newZoom) - viewportWidth / 2);
+}
+
 export type Point = { x: number; y: number };
 
 export function hitDiamond(point: Point, center: Point) {
