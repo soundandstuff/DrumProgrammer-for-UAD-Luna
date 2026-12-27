@@ -12,7 +12,7 @@ export interface Document extends TrackDocument {
 
 type Decisions = Document['decisions'];
 type Input = RawNote & { muted: boolean };
-type Commit = (label: string, doc: Document, notes: ClipNote[]) => Promise<void>;
+type Commit = (label: string, doc: Document, notes: ClipNote[] | null) => Promise<void>;
 export type ClipNote = ReturnType<typeof render>[number];
 
 function normalizeScope(scope: TransformScope): TransformScope {
@@ -47,6 +47,7 @@ export class TrackEngine {
   get sourceMapId() { return this.doc?.sourceMapId; }
   get activeMapId() { return this.doc?.map.id; }
   get document() { return structuredClone(this.doc); }
+  get customNames() { return { ...this.doc?.customNames }; }
   get transforms() { return structuredClone(this.doc.transforms); }
   get saving() { return this.busy; }
   get pendingMap() { return structuredClone(this.pending?.map); }
@@ -93,10 +94,20 @@ export class TrackEngine {
     else this.notify();
   }
 
+  async setCustomName(key: string, value: string) {
+    const customNames = this.customNames;
+    const name = value.trim();
+    if ((customNames[key] ?? '') === name) return;
+    if (name) customNames[key] = name;
+    else delete customNames[key];
+    await this.edit('Rename instrument', { customNames });
+  }
+
   private async edit(label: string, patch: Partial<Document>) {
     if (this.busy) throw new Error('Edit in progress');
     const next = { ...this.doc, ...structuredClone(patch) };
-    const rendered = render(next);
+    // A display-only edit must never reconcile or rewrite MIDI.
+    const rendered = patch.customNames ? null : render(next);
     this.busy = true;
     try {
       if (patch.map) this.notify();

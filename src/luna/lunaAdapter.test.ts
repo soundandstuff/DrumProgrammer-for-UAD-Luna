@@ -185,3 +185,19 @@ it('releases auditions on their original tracks, including pending starts at dis
   expect(send).toHaveBeenCalledWith('s', 'kit', 38, 0, false);
   expect(send).toHaveBeenCalledWith('s', 'other', 42, 0, false);
 });
+
+it('reopens a reset instrument name without reviving cached overrides or editing MIDI', async () => {
+  const { adapter, engine, mock, session, midi } = await setup([36]);
+  const original = midi.notes.items[0];
+  await engine.setCustomName('articulation:kick', 'Main');
+  const state = session.storage.context('drum-programmer').value('kit', 'state');
+  expect(state.value).toMatchObject({ doc: { customNames: { 'articulation:kick': 'Main' } } });
+  await engine.setCustomName('articulation:kick', '');
+  await adapter.dispose();
+  await mock.settled();
+  const reopened = new LunaAdapter(session);
+  onTestFinished(() => reopened.dispose());
+  await reopened.start();
+  expect(reopened.engine.document.customNames).toEqual({});
+  expect(midi.notes.items[0]).toEqual(original);
+});

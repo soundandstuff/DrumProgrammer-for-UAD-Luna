@@ -114,3 +114,22 @@ it('replaces reordered legacy scopes in place without changing precedence', asyn
     { scope: { kind: 'track' }, quantize: q },
   ]);
 });
+
+it('persists independent instrument names per track and clears whitespace overrides', async () => {
+  const engine = new TrackEngine();
+  const gm = getBuiltInMap('gm')!;
+  engine.loadFromClips('kit', [], gm);
+  await engine.setCustomName('articulation:kick', '  Main  ');
+  await engine.setCustomName('articulation:kick:alternative', 'Spare');
+  await engine.setCustomName('pitch:120', 'Extra');
+  await engine.requestMapSwitch(getBuiltInMap('ml-drums')!);
+  const saved = engine.document;
+  engine.loadFromClips('other', [], gm);
+  expect(engine.customNames).toEqual({});
+  engine.loadFromClips('kit', [], gm, saved);
+  expect(engine.customNames).toEqual({
+    'articulation:kick': 'Main', 'articulation:kick:alternative': 'Spare', 'pitch:120': 'Extra',
+  });
+  await engine.setCustomName('articulation:kick', '  ');
+  expect(engine.customNames).toEqual({ 'articulation:kick:alternative': 'Spare', 'pitch:120': 'Extra' });
+});

@@ -6,10 +6,10 @@ import { visibleRows } from './rowFilter';
 it('filters mapped and unused pitches independently using rendered pitches', () => {
   const map = getBuiltInMap('gm')!;
   const notes = [{ pitch: 36, originalMidi: 38 }, { pitch: 60, originalMidi: 36 }];
-  expect(visibleRows(map, notes)).toEqual([{ pitch: 36, name: 'Kick' }]);
+  expect(visibleRows(map, notes)).toEqual([{ pitch: 36, name: 'Kick', key: 'articulation:kick' }]);
   expect(visibleRows(map, notes, true, false)).toHaveLength(map.entries.length);
   const unmapped = visibleRows(map, notes, false, true);
-  expect(unmapped).toContainEqual({ pitch: 60, name: 'C3' });
+  expect(unmapped).toContainEqual({ pitch: 60, name: 'C3', key: 'pitch:60' });
   expect(unmapped.some(row => row.pitch === 38)).toBe(false);
   expect(visibleRows(map, [], false, false)).toHaveLength(128);
 });

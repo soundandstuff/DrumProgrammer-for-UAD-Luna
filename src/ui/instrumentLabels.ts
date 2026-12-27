@@ -1,0 +1,117 @@
+import type { LunaAdapter } from '../luna/lunaAdapter';
+import type { EditLock } from './drumGrid';
+import { rowHeight } from './gridMath';
+import type { visibleRows } from './rowFilter';
+
+type Rows = ReturnType<typeof visibleRows>;
+
+export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter, lock: EditLock, signal: AbortSignal) {
+  const list = document.createElement('div');
+  // Keep the focused field outside the recycled rows so filtering can move it without blurring.
+  const editor = document.createElement('div');
+  editor.className = 'name-editor';
+  editor.hidden = true;
+  const input = document.createElement('input');
+  input.setAttribute('aria-label', 'Instrument name');
+  const reset = resetButton();
+  reset.textContent = reset.title;
+  editor.append(input, reset);
+  labels.replaceChildren(list, editor);
+  let composing = false;
+  let editing: { track: string; key: string; initial: string } | undefined;
+
+  function save(track: string, key: string, value: string) {
+    if (track === adapter.trackId) void lock.commit(() => adapter.engine.setCustomName(key, value));
+  }
+
+  function finish(value?: string) {
+    if (!editing) return;
+    const { track, key, initial } = editing;
+    editing = undefined;
+    composing = false;
+    editor.hidden = true;
+    input.blur();
+    lock.end();
+    if (value !== undefined && value !== initial) save(track, key, value);
+  }
+
+  function start(track: string, key: string, initial: string, custom: boolean, index: number) {
+    if (track !== adapter.trackId || !lock.begin('rename')) return;
+    editing = { track, key, initial };
+    editor.style.top = index * rowHeight + 'px';
+    input.value = initial;
+    reset.hidden = !custom;
+    editor.hidden = false;
+    input.focus({ preventScroll: true });
+    input.select();
+  }
+
+  function resetButton() {
+    const button = document.createElement('button');
+    button.title = 'Reset to default';
+    button.setAttribute('aria-label', button.title);
+    button.onmousedown = event => event.preventDefault();
+    return button;
+  }
+
+  reset.onclick = () => finish('');
+  input.onblur = () => finish(input.value);
+  input.addEventListener('compositionstart', () => { composing = true; });
+  input.addEventListener('compositionend', () => { composing = false; });
+  input.onkeyup = event => event.stopPropagation();
+  input.onkeydown = event => {
+    event.stopPropagation();
+    if (composing || event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+    event.preventDefault();
+    finish(event.key === 'Enter' ? input.value : undefined);
+  };
+  signal.addEventListener('abort', () => {
+    finish();
+    labels.replaceChildren();
+  });
+
+  function createRow() {
+    const row = document.createElement('div');
+    row.className = 'instrument';
+    const name = document.createElement('button');
+    name.className = 'instrument-name';
+    const clear = resetButton();
+    clear.className = 'instrument-reset';
+    clear.innerHTML = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+        stroke-linejoin="round" d="M2 2v4h4M2 6a6 6 0 1 1 .6 5"/>
+    </svg>`;
+    const speaker = document.createElement('button');
+    speaker.className = 'speaker';
+    speaker.innerHTML = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="currentColor" d="M1 6h3l4-3v10l-4-3H1z"/>
+      <path fill="none" stroke="currentColor" stroke-linecap="round" d="M10 5q3 3 0 6M12 3q5 5 0 10"/>
+    </svg>`;
+    speaker.onclick = speaker.ondblclick = event => event.stopPropagation();
+    row.append(name, clear, speaker);
+    return list.appendChild(row);
+  }
+
+  return (track: string | undefined, rows: Rows) => {
+    const names = adapter.engine.customNames;
+    const index = rows.findIndex(row => row.key === editing?.key);
+    if (editing && (editing.track !== track || index < 0)) finish();
+    if (editing) editor.style.top = index * rowHeight + 'px';
+    while (list.childElementCount > rows.length) list.lastChild!.remove();
+    if (!track) return;
+    rows.forEach(({ key, pitch, name }, i) => {
+      const row = list.children[i] ?? createRow();
+      const [label, clear, speaker] = row.querySelectorAll('button');
+      const display = names[key] ?? name;
+      label.textContent = label.title = display;
+      const rename = () => start(track, key, display, !!names[key], i);
+      label.ondblclick = rename;
+      label.onclick = event => { if (!event.detail) rename(); };
+      clear.hidden = !names[key];
+      clear.onclick = () => save(track, key, '');
+      speaker.dataset.pitch = String(pitch);
+      speaker.title = 'Audition ' + display;
+      speaker.setAttribute('aria-label', speaker.title);
+    });
+  };
+}
