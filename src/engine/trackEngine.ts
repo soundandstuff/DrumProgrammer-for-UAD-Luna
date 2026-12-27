@@ -45,6 +45,7 @@ export class TrackEngine {
   get activeMap() { return structuredClone(this.doc?.map); }
   get activeMapId() { return this.doc?.map.id; }
   get document() { return structuredClone(this.doc); }
+  get transforms() { return structuredClone(this.doc.transforms); }
   get pendingPlan() { return structuredClone(this.pending?.plan); }
   getRenderedNotes() { return render(this.doc); }
 
@@ -119,7 +120,7 @@ export class TrackEngine {
       return [id, velocity];
     }));
     await this.edit('Change velocities', { notes: this.doc.notes.map(n =>
-      ({ ...n, baseVelocity: values.get(n.id) ?? n.baseVelocity })) });
+      values.has(n.id) ? { ...n, baseVelocity: values.get(n.id)!, manualVelocity: true } : n) });
   }
 
   private transform(entry: Document['transforms'][number]) {
@@ -133,7 +134,7 @@ export class TrackEngine {
     const notes = this.doc.notes.map(note => {
       if (!matches(note)) return note;
       const next = { ...note };
-      if (entry.quantize || entry.humanize?.maxOffsetBeats) delete next.manualTiming;
+      if (entry.quantize?.strength || entry.humanize?.maxOffsetBeats) delete next.manualTiming;
       if (entry.humanize?.maxVelocityChange) delete next.manualVelocity;
       return next;
     });

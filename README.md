@@ -20,6 +20,36 @@ the grabbed hit to the chosen division and modifier. Turn it off for free moves.
 The group stops when any hit reaches its clip start. Wait for LUNA to finish
 each move before dragging again. Use LUNA undo to revert.
 
+## Linked velocity lane
+
+Drag a stem up or down to change a hit’s velocity from 1 to 127. Drag a
+selected stem to shift the whole selection, including hits outside the view.
+Each hit stops at its own limit. For hits on the same beat, grab the cap of
+the stem you want, or select the hit in the grid first. The lane follows
+the grid filters, zoom and horizontal scroll.
+
+Release to save the preview in one edit. A click leaves velocities unchanged.
+A manual edit sets a new base velocity even when humanize is active.
+
+## Quantize and humanize
+
+Choose **Track**, **Clips** or **Selection**. For clips, select one or more
+entries in the list or click **Use selected hits’ clips**. Selection follows
+the hits selected in the grid. Changing scope recalls the settings saved for
+that exact group without editing any notes.
+
+- **Quantize** moves hits toward the chosen division. Strength controls how
+  far they move. Swing delays alternate grid points. These controls work
+  independently of the grid’s **Snap** setting.
+- **Humanize** varies timing in thousandths of a beat and velocity in whole
+  steps. **Re-roll seed** changes the pattern while keeping both amounts.
+
+Sliders save on release. Wait for each edit to finish before starting another.
+Use LUNA undo to recall earlier settings. Each reset removes that effect for
+the current scope. With both effects at zero, hits return to their base
+timing and velocity, including manual edits. Where scopes overlap, the last
+matching setting in the saved order wins for each effect.
+
 ## Local development
 
 Use Git and Node.js 24 with npm. From the project root, fetch the prebuilt

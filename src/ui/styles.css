@@ -88,3 +88,38 @@ canvas { display: block; touch-action: none; }
   background: var(--luna-list-color-current);
   pointer-events: none;
 }
+
+#velocity {
+  display: flex;
+  flex: none;
+  border-top: 1px solid var(--luna-list-color-selected-row);
+}
+
+#velocity span {
+  flex: 0 0 var(--label-width);
+  box-sizing: border-box;
+  padding-left: 6px;
+  background: var(--luna-list-color-column-header);
+}
+
+#velocity canvas { flex: none; height: 110px; cursor: ns-resize; }
+
+#transforms, #transforms fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+#transforms { flex: none; padding: 4px; }
+#transforms fieldset { flex: 1 1 480px; }
+#transforms button { width: auto; }
+#transforms [hidden] { display: none; }
+#transforms select[multiple] { height: 36px; max-width: 165px; }
+#transforms input { width: 60px; margin-inline: 0; }
+#transforms output { min-width: 32px; }
+#transforms :is(button, select, input):disabled { opacity: 0.45; }

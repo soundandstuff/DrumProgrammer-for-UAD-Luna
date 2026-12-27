@@ -168,6 +168,7 @@ export class LunaAdapter {
       session.playlists.onAnyChange(this.changed, { props: ['trackUid'] }));
     this.undoUid = undoUid;
     this.track = track;
+    const clipsChanged = clips.length !== this.clips.length || clips.some((clip, i) => clip !== this.clips[i]);
     this.clips = clips;
     if (!track || !state) {
       if (switched) this.engine.loadFromClips('', [], getBuiltInMap('gm')!);
@@ -192,7 +193,7 @@ export class LunaAdapter {
       this.engine.loadFromClips(track.id, rows.map(r => ({
         ...r, id: this.ids[r.key], startBeats: r.tick / beat,
       })), map ?? getBuiltInMap('gm')!, restore ? saved?.doc ?? null : undefined);
-    }
+    } else if (clipsChanged) refresh();
     if (restore || plugin !== this.plugin) {
       if (map && map.id !== this.engine.activeMapId) this.engine.preview(map);
       else if (this.engine.pendingPlan) this.engine.preview();

@@ -1,9 +1,18 @@
 import type { GridModifier } from '../domain/transform';
 import type { LunaAdapter } from '../luna/lunaAdapter';
+import { mountVelocityLane } from './velocityLane';
+import { mountTransformBar } from './transformBar';
 import { visibleRows } from './rowFilter';
 import { beatX, dragDelta, hitDiamond, marquee, radius, rowHeight, rowY, xBeat, yRow, type Point } from './gridMath';
 
-type Hit = { id: string; row: number; beat: number; start: number; velocity: number };
+type Owner = 'grid' | 'velocity' | 'slider';
+export type EditLock = {
+  begin(owner: Owner): boolean;
+  end(): void;
+  commit(edit: () => Promise<void>): Promise<void>;
+};
+
+type Hit = { clipId: string; id: string; row: number; beat: number; start: number; velocity: number };
 type Gesture = {
   pointer: number;
   origin: Point;
@@ -32,10 +41,56 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
   let trackId: string | undefined;
   let hits: Hit[] = [];
   let gesture: Gesture | undefined;
-  let movePending = false;
+  let owner: Owner | 'pending' | undefined;
   let held: { pointer: number; pitch: number } | undefined;
   let frame = 0;
   let end = 0;
+
+  const lock: EditLock = {
+    begin(source) {
+      if (!trackId || owner || options.signal.aborted) return false;
+      // Hit-test the lane against the latest viewport and selection.
+      if (source === 'velocity' && frame) {
+        cancelAnimationFrame(frame);
+        draw();
+      }
+      owner = source;
+      transforms.bar.disabled = source !== 'slider';
+      return true;
+    },
+    end() {
+      owner = undefined;
+      transforms.bar.disabled = false;
+    },
+    async commit(edit) {
+      if (owner || !trackId || options.signal.aborted) return;
+      owner = 'pending';
+      transforms.bar.disabled = true;
+      status.textContent = '';
+      try {
+        await edit();
+      } catch (error) {
+        report(error);
+        if (!options.signal.aborted) refresh();
+      } finally {
+        lock.end();
+      }
+    },
+  };
+  const transforms = mountTransformBar(main, lock,
+    (config, scope) => adapter.engine.setQuantize(config, scope),
+    (config, scope) => adapter.engine.setHumanize(config, scope), options.signal);
+  const velocityLane = mountVelocityLane(main, lock,
+    () => hits.filter(hit => selected.has(hit.id)),
+    updates => adapter.engine.setVelocities(updates), options.signal);
+
+  function updateBar() {
+    transforms.update({
+      trackId, selected, clips: trackId ? adapter.clipOffsets : new Map(),
+      selectedClips: new Set(hits.filter(hit => selected.has(hit.id)).map(hit => hit.clipId)),
+      settings: trackId ? adapter.engine.transforms : [],
+    });
+  }
 
   function report(error: unknown) {
     if (!options.signal.aborted) status.textContent = String(error);
@@ -66,7 +121,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
     ctx.resetTransform();
     ctx.clearRect(0, 0, w, h);
     position();
-    if (!trackId) return;
+    if (!trackId) return velocityLane.draw(width, []);
     const left = main.scrollLeft, top = main.scrollTop;
     ctx.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
     const start = beat(left), stop = beat(left + width);
@@ -82,10 +137,13 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
     vertical(lines(start, stop), '#2B2D2F');
     vertical(adapter.gridLines(start, stop, 'beat'), '#3D454B');
     vertical(adapter.gridLines(start, stop, 'bar'), '#AEB8C0');
+    const stems = [];
     for (const hit of hits) {
       const active = selected.has(hit.id);
       const px = x(hit.beat + (active && gesture ? gesture.delta : 0)), py = rowY(hit.row);
-      if (px < left - radius || px > left + width + radius || py < top - radius || py > top + height + radius) continue;
+      if (px < left - radius || px > left + width + radius) continue;
+      stems.push({ id: hit.id, velocity: hit.velocity, active, x: px - left });
+      if (py < top - radius || py > top + height + radius) continue;
       ctx.fillStyle = active ? '#FFBB00' : `rgba(229,245,255,${0.3 + hit.velocity / 182})`;
       ctx.beginPath();
       ctx.moveTo(px, py - radius);
@@ -94,6 +152,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
       ctx.lineTo(px - radius, py);
       ctx.fill();
     }
+    velocityLane.draw(width, stems);
     if (gesture?.box) {
       const { x, y, width, height } = gesture.box;
       ctx.strokeStyle = '#FFBB00';
@@ -112,8 +171,18 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
 
   function cancel() {
     release();
+    velocityLane.cancel();
+    transforms.cancel();
+    finishGridGesture();
+  }
+
+  function finishGridGesture() {
     if (!gesture) return;
+    const { pointer } = gesture;
     gesture = undefined;
+    if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+    lock.end();
+    updateBar();
     redraw();
   }
 
@@ -152,10 +221,11 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
       const beat = offsets.get(clipId)! + startBeats;
       end = Math.max(end, beat);
       if (row === undefined) continue;
-      hits.push({ id, row, beat, start: startBeats, velocity });
+      hits.push({ id, clipId, row, beat, start: startBeats, velocity });
       visible.add(id);
     }
     for (const id of selected) if (!visible.has(id)) selected.delete(id);
+    updateBar();
     resize();
   }
 
@@ -188,11 +258,15 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
   }
 
   canvas.addEventListener('pointerdown', event => {
-    if (!trackId || gesture || movePending || event.button !== 0) return;
+    if (event.button !== 0 || !lock.begin('grid')) return;
     const origin = point(event);
     const row = yRow(origin.y);
     const anchor = hits.find(hit => hit.row === row && hitDiamond(origin, center(hit)));
-    if (anchor && event.shiftKey && selected.delete(anchor.id)) return redraw();
+    if (anchor && event.shiftKey && selected.delete(anchor.id)) {
+      lock.end();
+      updateBar();
+      return redraw();
+    }
     if (!event.shiftKey && (!anchor || !selected.has(anchor.id))) selected.clear();
     if (anchor) selected.add(anchor.id);
     let earliest = Infinity;
@@ -223,32 +297,25 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
   }
 
   canvas.addEventListener('pointermove', move, options);
-  canvas.addEventListener('pointerup', async event => {
+  canvas.addEventListener('pointerup', event => {
     if (gesture?.pointer !== event.pointerId) return;
     move(event);
     const { delta, anchor } = gesture;
-    gesture = undefined;
-    if (delta) {
-      status.textContent = '';
-      movePending = true;
-      try {
-        await adapter.engine.moveNotes([...selected], delta);
-      } catch (error) {
-        report(error);
-      } finally {
-        movePending = false;
-      }
-    } else if (anchor && !event.shiftKey) {
+    if (!delta && anchor && !event.shiftKey) {
       selected.clear();
       selected.add(anchor.id);
     }
+    finishGridGesture();
+    if (delta) lock.commit(() => adapter.engine.moveNotes([...selected], delta));
   }, options);
 
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
     labels.addEventListener(type, event => {
       if (held?.pointer === event.pointerId) release();
     }, options);
-    if (type !== 'pointerup') canvas.addEventListener(type, cancel, options);
+    if (type !== 'pointerup') canvas.addEventListener(type, event => {
+      if (gesture?.pointer === event.pointerId) cancel();
+    }, options);
   }
   window.addEventListener('resize', resize, options);
   window.addEventListener('blur', cancel, options);
@@ -268,5 +335,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
     observer.disconnect();
     cancel();
     cancelAnimationFrame(frame);
+    transforms.dispose();
+    velocityLane.dispose();
   };
 }
