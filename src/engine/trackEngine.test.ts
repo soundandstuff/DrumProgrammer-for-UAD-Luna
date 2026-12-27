@@ -26,6 +26,32 @@ it('edits canonical bases and reconciles external changes independently of scope
   expect(engine.document.notes[0]).toMatchObject({ originalMidi: 35, baseStartBeats: 0.8, baseVelocity: 55 });
 });
 
+it('moves a quantized hit off grid from its rendered position', async () => {
+  const engine = new TrackEngine();
+  engine.loadFromClips('kit', [{
+    id: 'a', clipId: 'clip', pitch: 36, channel: 9, muted: false,
+    startBeats: 0.8, velocity: 90, durationBeats: 0.1,
+  }], getBuiltInMap('gm')!);
+  await engine.setQuantize({ gridBeats: 1, strength: 1, swing: 0 });
+  await engine.moveNotes(['a'], 0.25);
+  expect(engine.getRenderedNotes()).toMatchObject([{ startBeats: 1.25, velocity: 90 }]);
+});
+
+it('preserves humanized spacing and velocities when a group stops at the clip start', async () => {
+  const engine = new TrackEngine();
+  engine.loadFromClips('kit', ['a', 'b'].map((id, i) => ({
+    id, clipId: 'clip', pitch: 36, channel: 9, muted: false,
+    startBeats: i + 1, velocity: 80, durationBeats: 0.1,
+  })), getBuiltInMap('gm')!);
+  await engine.setHumanize({ seed: 4, maxOffsetBeats: 0.1, maxVelocityChange: 20 });
+  const [a, b] = engine.getRenderedNotes();
+  await engine.moveNotes(['a', 'b'], -3);
+  expect(engine.getRenderedNotes()).toMatchObject([
+    { startBeats: 0, velocity: a.velocity },
+    { startBeats: b.startBeats - a.startBeats, velocity: b.velocity },
+  ]);
+});
+
 it('keeps external values through unrelated edits and reload until explicitly transformed', async () => {
   const engine = new TrackEngine();
   const gm = getBuiltInMap('gm')!;

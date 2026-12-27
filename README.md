@@ -17,7 +17,8 @@ Clear both to show all 128 pitches.
 Click a hit, Shift-click to toggle others, or drag on empty space to select a
 rectangle. Drag a selected hit horizontally to move the group. **Snap** aligns
 the grabbed hit to the chosen division and modifier. Turn it off for free moves.
-The group stops when any hit reaches its clip start. Use LUNA undo to revert.
+The group stops when any hit reaches its clip start. Wait for LUNA to finish
+each move before dragging again. Use LUNA undo to revert.
 
 ## Local development
 

@@ -32,6 +32,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
   let trackId: string | undefined;
   let hits: Hit[] = [];
   let gesture: Gesture | undefined;
+  let movePending = false;
   let held: { pointer: number; pitch: number } | undefined;
   let frame = 0;
   let end = 0;
@@ -187,7 +188,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
   }
 
   canvas.addEventListener('pointerdown', event => {
-    if (!trackId || gesture || event.button !== 0) return;
+    if (!trackId || gesture || movePending || event.button !== 0) return;
     const origin = point(event);
     const row = yRow(origin.y);
     const anchor = hits.find(hit => hit.row === row && hitDiamond(origin, center(hit)));
@@ -222,14 +223,21 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement) {
   }
 
   canvas.addEventListener('pointermove', move, options);
-  canvas.addEventListener('pointerup', event => {
+  canvas.addEventListener('pointerup', async event => {
     if (gesture?.pointer !== event.pointerId) return;
     move(event);
     const { delta, anchor } = gesture;
     gesture = undefined;
     if (delta) {
       status.textContent = '';
-      void adapter.engine.moveNotes([...selected], delta).catch(report);
+      movePending = true;
+      try {
+        await adapter.engine.moveNotes([...selected], delta);
+      } catch (error) {
+        report(error);
+      } finally {
+        movePending = false;
+      }
     } else if (anchor && !event.shiftKey) {
       selected.clear();
       selected.add(anchor.id);
