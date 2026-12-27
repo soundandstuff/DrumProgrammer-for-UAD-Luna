@@ -4,9 +4,10 @@ Drum Programmer is a LUNA editor add-on by soundandstuff for writing drum MIDI
 and moving parts between drum libraries. The planned grid editor takes inspiration
 from Superior Drummer 3 and targets rock, post-rock, punk, hardcore, prog and metal.
 
-**PR 2 status** — The editor opens a connection status panel. Developers can
-parse CSV and JSON maps, detect supported plugins by name and plan drum remaps
-in memory. This build has no file picker, grid, session storage or MIDI writes.
+**PR 3 status** — The editor opens a connection status panel. Developers can
+parse CSV and JSON maps, detect supported plugins by name, plan drum remaps
+and render quantize and humanize settings in memory. This build has no file
+picker, grid, transform controls, session storage or MIDI writes.
 
 ## Local development
 
@@ -26,7 +27,7 @@ The relative dependency points to `.sdk/plugins/ua-luna-builder`. During
 directories are ignored by Git. Repeat `npm ci` to regenerate the bundle.
 The SDK's Apache 2.0 license and notice are in the plugin directory.
 
-Vitest runs the parser and remapper tests without LUNA. The official
+Vitest runs the domain tests without LUNA. The official
 `add-on-typescript` build emits one classic script at `dist/main.js`.
 Use `npm run dev` to rebuild on save. With LUNA running, use `npm run serve`
 in another terminal and open <http://localhost:8790/> for a browser preview.
@@ -104,6 +105,43 @@ Same-family suggestions are never applied automatically. `applyRemapDecisions`
 uses only the current target map’s decisions to redirect a group to a MIDI
 pitch (0–127), mute it or keep each original pitch. Undecided groups remain
 unmatched.
+
+## Quantize and humanize
+
+Use `applyTransforms` from `src/domain/transform.ts` to render canonical notes
+in input order. For example, this applies sixteenth-note triplets and a small
+amount of timing and velocity variation to one clip.
+
+```ts
+const rendered = applyTransforms(
+  notes,
+  { gridBeats: gridBeats('1_16', 'triplet'), strength: 0.75, swing: 0 },
+  { seed: 42, maxOffsetBeats: 0.01, maxVelocityChange: 5 },
+  { scope: { kind: 'clips', clipIds: ['verse'] } },
+);
+```
+
+- Scope defaults to the whole track. Use `clips` with `clipIds` or `selection`
+  with `noteIds` to limit both transforms. Pass `null` to disable either one.
+- `gridBeats` and `gridTicks` accept divisions from `1_1` through `1_128` in
+  powers of two. Modifiers are `normal` (default), `triplet` (⅔) and `dotted` (3/2).
+- The grid starts at beat zero. Swing runs from 0 (straight) to 1 (maximum,
+  delaying every second subdivision by half a step). Strength runs from 0
+  (original timing) to 1 (nearest swung point). Ties go to the later point.
+- Humanize runs after quantize. The seed and note ID determine independent
+  timing and velocity offsets, so reordering notes leaves the result stable.
+  Offsets stay within the configured amounts. Timing stops at zero and MIDI
+  velocity stays within 1–127 in whole steps.
+- Each result preserves the canonical fields and adds `startBeats`, `tick` and
+  `velocity`. Only `tick` rounds to the nearest tick. Setting amounts to zero
+  restores the exact base timing and velocity. The default `ticksPerBeat` is
+  96,000,000,000 per quarter note. Invalid settings and unsafe tick results
+  raise `RangeError`.
+
+For stored settings, `applyScopedTransforms(document.notes, document.transforms)`
+uses the last matching non-null setting for each transform independently.
+A zero amount overrides an earlier setting. Each note renders once from its
+canonical values.
 
 ## Stage 1 roadmap
 
