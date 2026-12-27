@@ -55,7 +55,10 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
   }
 
   reset.onclick = () => finish('');
-  input.onblur = () => finish(input.value);
+  editor.addEventListener('focusout', event => {
+    if (event.relatedTarget instanceof Node && editor.contains(event.relatedTarget)) return;
+    finish(input.value);
+  });
   input.addEventListener('compositionstart', () => { composing = true; });
   input.addEventListener('compositionend', () => { composing = false; });
   input.onkeyup = event => event.stopPropagation();

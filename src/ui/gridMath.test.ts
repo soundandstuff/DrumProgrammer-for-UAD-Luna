@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
+import { parseDrumMapCsv } from '../domain/mapParser';
 import { dragDelta, hitDiamond, marquee } from './gridMath';
 import { visibleRows } from './rowFilter';
 
@@ -12,6 +13,20 @@ it('filters mapped and unused pitches independently using rendered pitches', () 
   expect(unmapped).toContainEqual({ pitch: 60, name: 'C3', key: 'pitch:60' });
   expect(unmapped.some(row => row.pitch === 38)).toBe(false);
   expect(visibleRows(map, [], false, false)).toHaveLength(128);
+});
+
+it('keeps distinct name keys in import order even when earlier rows are hidden', () => {
+  const map = parseDrumMapCsv(`Name,Note,Midi Value
+Tom 1,C3,60
+Tom 1 Alternative,D3,62
+TOM  1,E3,64
+Tom 1 Alternative,F3,65`, { id: 'kit', name: 'Kit' });
+  const rows = visibleRows(map, [], true, false);
+  expect(rows.map(row => row.key)).toEqual([
+    'occurrence:2:articulation:tom 1:alternative', 'occurrence:2:articulation:tom 1',
+    'articulation:tom 1:alternative', 'articulation:tom 1',
+  ]);
+  expect(visibleRows(map, [{ pitch: 64 }])).toEqual([rows[1]]);
 });
 
 it('hits diamond edges but excludes corners, and lassos centers in reverse', () => {
