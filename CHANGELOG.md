@@ -15,3 +15,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   redirect, mute and keep decisions.
 - Non-destructive quantize and seeded humanize for tracks, clips and note
   selections, with adjustable strength, swing, triplet and dotted grids.
+- TrackEngine commands for canonical note edits, scoped transforms and pending
+  map switches, with per-track session storage.
+- Reactive LUNA track, clip and instrument subscriptions, transactional MIDI
+  edits, live audition and MockEngine integration tests.
+
+### Fixed
+
+- Preserve external LUNA timing and velocity edits under active transforms.
+- Keep scope precedence when clip or note IDs repeat or change order.
+- Release audition notes on their original tracks after focus changes and on disposal.
