@@ -4,9 +4,9 @@ Drum Programmer is a LUNA editor add-on by soundandstuff for writing drum MIDI
 and moving parts between drum libraries. The planned grid editor takes inspiration
 from Superior Drummer 3 and targets rock, post-rock, punk, hardcore, prog and metal.
 
-**PR 1 status** — The editor opens a connection status panel. Developers can parse
-CSV and JSON maps in memory. This build has no file picker, bundled maps, grid,
-session storage or MIDI writes.
+**PR 2 status** — The editor opens a connection status panel. Developers can
+parse CSV and JSON maps, detect supported plugins by name and plan drum remaps
+in memory. This build has no file picker, grid, session storage or MIDI writes.
 
 ## Local development
 
@@ -26,7 +26,7 @@ The relative dependency points to `.sdk/plugins/ua-luna-builder`. During
 directories are ignored by Git. Repeat `npm ci` to regenerate the bundle.
 The SDK's Apache 2.0 license and notice are in the plugin directory.
 
-Vitest runs the synthetic parser fixtures without LUNA. The official
+Vitest runs the parser and remapper tests without LUNA. The official
 `add-on-typescript` build emits one classic script at `dist/main.js`.
 Use `npm run dev` to rebuild on save. With LUNA running, use `npm run serve`
 in another terminal and open <http://localhost:8790/> for a browser preview.
@@ -75,8 +75,35 @@ values. A parsed map can be serialized with `JSON.stringify` and parsed again.
 - `preferredMidi(map, id)` selects the first primary row, falling back to the
   first alternative. An absent ID returns `undefined`.
 
-Future built-in maps will be maintained independently from manufacturer
-documentation. Users will also be able to import their own local files.
+## Built-in maps and remapping
+
+Use `getBuiltInMap(id)` or `detectBuiltInMapForPlugin(name)` in
+`src/domain/builtInMaps.ts`. Detection ignores case and format suffixes such
+as `(VST3)` and `(AU)`. Unknown names return `undefined`.
+
+| Map ID | Recognized plugin names |
+| --- | --- |
+| `gm` | General MIDI |
+| `ml-drums` | ML Drums, ML Drums Free |
+| `sd3` | Superior Drummer 3 |
+| `ggd-mm2` | GGD Modern and Massive 2, GGD Modern & Massive 2 |
+
+The SD3 map uses Core defaults. Cymbal assignments depend on the loaded kit.
+
+Built-in maps share articulation names. Use those names in the `name` field
+of an imported map to match across kits, even when MIDI pitches differ.
+For example, `China 1` and `China 1 Choke` are separate articulations.
+The remapper also recognizes `Cymbal China 1 Mute/Choke` as `China 1 Choke`.
+
+In `src/domain/remapper.ts`, `canonicalizeNotes` preserves the performance and
+identifies source articulations. `planRemap` prefers exact IDs, then checks
+common imported labels. It groups only missing articulations used in the part.
+Unknown notes group by original pitch and channel and receive no suggestion.
+
+Same-family suggestions are never applied automatically. `applyRemapDecisions`
+uses only the current target map’s decisions to redirect a group to a MIDI
+pitch (0–127), mute it or keep each original pitch. Undecided groups remain
+unmatched.
 
 ## Stage 1 roadmap
 
@@ -95,6 +122,4 @@ TrackEngine will own one JSON-serializable `TrackDocument` per track in
 to canonical notes, then resolve the target map to produce clip notes.
 Canonical notes retain original pitch, channel, timing and velocity even when
 the source map has no matching articulation (`articulationId: null`).
-For unmatched notes, users will be able to redirect to a suggested or chosen
-pitch, mute the note or keep the original pitch.
 Only LunaAdapter will write and synchronize changes with LUNA.
