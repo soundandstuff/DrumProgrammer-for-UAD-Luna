@@ -3,3 +3,6 @@ dist/
 coverage/
 *.lunaaddon
 .DS_Store
+
+/.sdk/
+/vendor/
