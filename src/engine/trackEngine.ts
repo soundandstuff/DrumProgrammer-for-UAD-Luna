@@ -8,6 +8,7 @@ import type {
 export interface Document extends TrackDocument {
   map: DrumMap;
   sourceMapId?: string;
+  originalSourceMapId?: string;
   notes: (CanonicalNote & { userMuted: boolean })[];
 }
 
@@ -47,6 +48,7 @@ export class TrackEngine {
   get activeMap() { return structuredClone(this.doc?.map); }
   get sourceMapConfirmed() { return this.doc?.sourceMapConfirmed === true; }
   get sourceMapId() { return this.doc?.sourceMapId; }
+  get originalSourceMapId() { return this.doc?.originalSourceMapId ?? this.sourceMapId; }
   get activeMapId() { return this.doc?.map.id; }
   get document() { return structuredClone(this.doc); }
   get customNames() { return { ...this.doc?.customNames }; }
@@ -118,6 +120,7 @@ export class TrackEngine {
       articulationId: ids.get(current[i].pitch) ?? null,
     }));
     await this.edit('Set source map', {
+      originalSourceMapId: this.originalSourceMapId,
       map, sourceMapId: map.id, sourceMapConfirmed: true, notes, targetMapId: null, decisions: [],
     }, true);
   }

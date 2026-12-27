@@ -93,6 +93,20 @@ it('restores the source map on first-switch undo without following the still-loa
   expect(mock.transactions).toEqual(['begin', 'commit']);
 });
 
+it('restores the unconfirmed source map when undoing the initial source choice', async () => {
+  const { engine, mock, session, midi } = await setup([42]);
+  const original = mock.value(midi.path, 'row_data');
+  expect(engine.activeMapId).toBe('gm');
+  await engine.setInitialSourceMap('ml-drums');
+  expect(engine.activeMapId).toBe('ml-drums');
+  mock.setValue(midi.path, 'row_data', original);
+  await session.storage.context('drum-programmer').remove('kit', 'state');
+  mock.setValue(session.path, 'undo_uid', 'previous');
+  await vi.waitFor(() => expect(engine.activeMapId).toBe('gm'));
+  expect(engine.sourceMapConfirmed).toBe(false);
+  expect(engine.document.notes[0].articulationId).toBe('hi-hat closed');
+});
+
 it('previews instrument changes and waits for all choices before one remap transaction', async () => {
   const { engine, mock, client, track, midi } = await setup();
   await engine.setInitialSourceMap('gm');

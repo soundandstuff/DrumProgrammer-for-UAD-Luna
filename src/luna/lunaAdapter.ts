@@ -206,8 +206,8 @@ export class LunaAdapter {
     const rows = read(clips);
     const snapshot = JSON.stringify(rows);
     if (restore || snapshot !== this.snapshot) {
-      // Undoing the first switch removes the saved document, but leaves the new plugin loaded.
-      const original = restore && !switched && !saved && this.engine.sourceMapId;
+      // Undoing the first save removes the document and may leave a different plugin loaded.
+      const original = restore && !switched && !saved && this.engine.originalSourceMapId;
       const source = original ? getBuiltInMap(original) : map;
       const expected = restore ? (saved ? render(saved.doc) : []) : this.engine.getRenderedNotes();
       this.ids = bind(rows, restore ? saved?.ids ?? {} : this.ids, expected);
