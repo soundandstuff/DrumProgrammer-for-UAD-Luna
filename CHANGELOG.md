@@ -8,9 +8,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Scope** follows selected hits, then MIDI clips in the LUNA timeline
   selection, then the track. Manual choices persist until the selection or track changes.
-- **Humanize Vel** now ranges from ±0 to ±30 and previews velocity handles,
-  **Note Vel** and optional hit colors while dragging.
-
+- **Humanize Vel** compresses velocities toward the scope average on the left
+  and adds seeded variation on the right. Double-click to reset to zero.
+- The compact clip checklist keeps the grid in place when switching scopes.
+  Click the track name or press Enter or Space on it to clear selected hits
+  and switch to **Track**.
+- Diamond colors now update live during velocity lane and **Humanize Vel** drags.
 - **Velocity Colors** applies the velocity lane’s color scale to drum hits and
   outlines selected diamonds in white. The toolbar remembers the choice locally.
 
@@ -56,6 +59,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Double-clicking Humanize Vel now saves zero even if the first click is still saving.
 - The grid and saved edits preserve the MIDI timing and pitch of incomplete notes.
 - Humanize Vel displays saved values above ±30.
 - Cancelling a zoom drag restores the original horizontal scroll position.

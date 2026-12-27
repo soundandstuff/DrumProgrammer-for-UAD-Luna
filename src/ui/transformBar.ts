@@ -51,6 +51,11 @@ export function gridParts(beats: number) {
   }
 }
 
+export function formatVelocity(v: number) {
+  if (v < 0) return Math.round(v / 30 * 100) + '%';
+  return v === 0 ? '0' : '±' + v;
+}
+
 export function mountTransformBar(main: HTMLElement, lock: EditLock,
   setQuantize: (config: QuantizeConfig, scope: TransformScope) => Promise<void>,
   setHumanize: (config: HumanizeConfig, scope: TransformScope) => Promise<void>, signal: AbortSignal,
@@ -59,20 +64,48 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
   bar.id = 'transforms';
   bar.innerHTML = `
     <label>Scope<select><option>Track</option><option>Clips</option><option>Selection</option></select></label>
-    <select multiple size="2" aria-label="Active clips"></select>
-    <button>Use selected hits’ clips</button>
+    <div class="clip-picker">
+      <button aria-expanded="false" title="Choose active clips"></button>
+      <div class="clip-popover" hidden>
+        <button>Use selected hits’ clips</button>
+        <div class="clip-list"></div>
+      </div>
+    </div>
     <fieldset></fieldset>`;
   main.before(bar);
-  const [kind, clips] = bar.querySelectorAll('select');
-  const useSelected = bar.querySelector('button')!;
+  const kind = bar.querySelector('select')!;
+  const picker = bar.querySelector<HTMLElement>('.clip-picker')!;
+  const toggle = picker.querySelector('button')!;
+  const popover = picker.querySelector<HTMLElement>('.clip-popover')!;
+  const useSelected = popover.querySelector('button')!;
+  const list = popover.querySelector<HTMLElement>('.clip-list')!;
+  const clips: HTMLInputElement[] = [];
+  const checked = () => clips.filter(clip => clip.checked);
   const controls = bar.querySelector('fieldset')!;
   let view: View;
   let signature: string | undefined;
   let bindings = new AbortController();
+  let velocity: { key: string; input: HTMLElement; saving: boolean; queued: boolean; reset?: () => void } | undefined;
   let sliders: ReturnType<typeof bindSlider>[] = [];
   const focusable = () => controls.querySelectorAll<HTMLElement>('button, select, [role=slider]');
 
+  function setOpen(open: boolean) {
+    popover.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+  }
+  toggle.addEventListener('click', () => setOpen(popover.hidden), { signal });
+  document.addEventListener('pointerdown', event => {
+    if (!popover.hidden && !picker.contains(event.target as Node)) setOpen(false);
+  }, { signal, capture: true });
+  document.addEventListener('keydown', event => {
+    if (!popover.hidden && event.key === 'Escape') {
+      setOpen(false);
+      toggle.focus();
+    }
+  }, { signal });
+
   function setDisabled(disabled: boolean) {
+    if (disabled) setOpen(false);
     bar.disabled = disabled;
     sliders.forEach(slider => slider.setDisabled(disabled || controls.disabled));
   }
@@ -96,10 +129,14 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     sliders = [];
     bindings = new AbortController();
     const options = { signal: bindings.signal };
-    const clipIds = Array.from(clips.selectedOptions, option => option.value);
+    const active = checked();
+    const clipIds = active.map(clip => clip.value);
     const scope: TransformScope = kind.value === 'Clips' ? { kind: 'clips', clipIds }
       : kind.value === 'Selection' ? { kind: 'selection', noteIds: [...view.selected] } : { kind: 'track' };
-    clips.hidden = useSelected.hidden = scope.kind !== 'clips';
+    picker.style.visibility = scope.kind === 'clips' ? 'visible' : 'hidden';
+    if (scope.kind !== 'clips') setOpen(false);
+    toggle.textContent = !active.length ? 'No clips' : active.length === clips.length ? 'All clips'
+      : active.length === 1 ? active[0].title : active.length + ' clips';
     useSelected.disabled = !view.selectedClips.size;
     controls.disabled = !view.trackId || (scope.kind === 'clips' && !clipIds.length)
       || (scope.kind === 'selection' && !scope.noteIds.length);
@@ -122,15 +159,40 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
                    save: (v: number) => Promise<void>, preview?: (v: number | null) => void) {
       const label = document.createElement('div');
       label.className = 'slider-label';
-      const input = document.createElement('div');
       const output = document.createElement('output');
-      const format = (v: number) => unit === '±' ? '±' + v : v + unit;
+      const bipolar = unit === '±';
+      // Keep the double-click target and pending reset across same-scope renders.
+      const key = bipolar ? JSON.stringify([view.trackId, scopeKey(scope)]) : undefined;
+      if (key && velocity?.key !== key) {
+        velocity = { key, input: document.createElement('div'), saving: false, queued: false };
+      }
+      const state = bipolar ? velocity : undefined;
+      const input = state?.input ?? document.createElement('div');
+      const format = bipolar ? formatVelocity : (v: number) => v + unit;
       const slider = bindSlider(input, options.signal, {
         label: name === 'Strength' ? 'Quantize Strength' : name === 'Timing' ? 'Humanize Timing' : name,
-        min: 0, max, value, format, output, lock, preview,
+        min: bipolar ? Math.min(-30, Math.floor(value)) : 0, max, value, format, output, lock, preview,
+        center: bipolar ? 0 : undefined, snapRadius: 1,
         onPreviewEnd: () => preview?.(null),
-        save: v => submit(() => save(v)),
+        onDisabledReset: () => {
+          if (state?.saving && !controls.disabled) state.queued = true;
+        },
+        save: async v => {
+          if (!state || v === 0) return submit(() => save(v));
+          state.saving = true;
+          try {
+            await submit(() => save(v));
+          } finally {
+            state.saving = false;
+          }
+          if (state.queued && velocity === state && !signal.aborted) {
+            state.queued = false;
+            state.reset?.();
+          }
+        },
       });
+      // A render during the save may still show the previous zero.
+      if (state) state.reset = slider.reset;
       slider.setDisabled(controls.disabled || bar.disabled);
       sliders.push(slider);
       label.append(name, input, output);
@@ -173,38 +235,51 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     sliders.forEach(slider => slider.cancel());
   }
 
-  function update(next: View) {
+  function update(next: View, forceTrack = false) {
     const automatic = autoScope(next, signature);
     if (automatic) {
       signature = automatic.signature;
       kind.value = automatic.kind;
     }
+    if (forceTrack) kind.value = 'Track';
     const chosen = automatic?.kind === 'Clips' ? next.lunaSelectedClips
-      : new Set(view?.trackId === next.trackId ? Array.from(clips.selectedOptions, o => o.value) : []);
+      : new Set(view?.trackId === next.trackId ? checked().map(clip => clip.value) : []);
     view = next;
-    clips.replaceChildren();
+    list.replaceChildren();
+    clips.length = 0;
     for (const [id, beat] of view.clips) {
-      const option = new Option(`Clip ${clips.length + 1} · beat ${beat + 1}`, id, false, chosen.has(id));
-      clips.add(option);
+      const label = document.createElement('label');
+      const clip = document.createElement('input');
+      clip.type = 'checkbox';
+      clip.value = id;
+      clip.title = `Clip ${clips.length + 1} · beat ${beat + 1}`;
+      clip.checked = chosen.has(id);
+      clips.push(clip);
+      label.append(clip, clip.title);
+      list.append(label);
     }
     render();
   }
 
   function selectHitClips() {
-    for (const option of clips.options) option.selected = view.selectedClips.has(option.value);
+    for (const clip of clips) clip.checked = view.selectedClips.has(clip.value);
   }
   kind.addEventListener('change', () => {
-    if (kind.value === 'Clips' && !clips.selectedOptions.length) selectHitClips();
+    if (kind.value === 'Clips' && !checked().length) selectHitClips();
     render();
   }, { signal });
-  clips.addEventListener('change', render, { signal });
+  list.addEventListener('change', render, { signal });
   useSelected.addEventListener('click', () => {
     selectHitClips();
     render();
   }, { signal });
   function dispose() {
+    velocity = undefined;
     bindings.abort();
     bar.remove();
   }
-  return { update, cancel, setDisabled, dispose };
+  function selectTrackScope(next = view) {
+    update(next, true);
+  }
+  return { update, selectTrackScope, cancel, setDisabled, dispose };
 }
