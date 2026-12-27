@@ -134,7 +134,7 @@ export class TrackEngine {
     const notes = this.doc.notes.map(note => {
       if (!matches(note)) return note;
       const next = { ...note };
-      if (entry.quantize || entry.humanize?.maxOffsetBeats) delete next.manualTiming;
+      if (entry.quantize?.strength || entry.humanize?.maxOffsetBeats) delete next.manualTiming;
       if (entry.humanize?.maxVelocityChange) delete next.manualVelocity;
       return next;
     });

@@ -37,6 +37,19 @@ it('moves a quantized hit off grid from its rendered position', async () => {
   expect(engine.getRenderedNotes()).toMatchObject([{ startBeats: 1.25, velocity: 90 }]);
 });
 
+it('keeps a manually moved hit in place when resetting quantize with humanize active', async () => {
+  const engine = new TrackEngine();
+  engine.loadFromClips('kit', [{
+    id: 'a', clipId: 'clip', pitch: 36, channel: 9, muted: false,
+    startBeats: 1, velocity: 90, durationBeats: 0.1,
+  }], getBuiltInMap('gm')!);
+  await engine.setHumanize({ seed: 4, maxOffsetBeats: 0.1, maxVelocityChange: 0 });
+  await engine.moveNotes(['a'], 0.25);
+  const [moved] = engine.getRenderedNotes();
+  await engine.setQuantize({ gridBeats: 1, strength: 0, swing: 0 });
+  expect(engine.getRenderedNotes()[0].startBeats).toBe(moved.startBeats);
+});
+
 it('preserves humanized spacing and velocities when a group stops at the clip start', async () => {
   const engine = new TrackEngine();
   engine.loadFromClips('kit', ['a', 'b'].map((id, i) => ({
