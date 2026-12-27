@@ -6,6 +6,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Drum grid with instrument audition, independent row filters, horizontal zoom,
+  a session playhead and snapped or free moves for individual hits and groups.
+  Manual moves preserve rendered timing offsets and leave velocity independent.
+
 - TypeScript editor scaffold for LUNA Builder SDK 3.1.4.
 - Serializable types for canonical notes, transforms and remapping.
 - CSV and JSON drum map parsers with Yamaha pitch validation and alternative notes.

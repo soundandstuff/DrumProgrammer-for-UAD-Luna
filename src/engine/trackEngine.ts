@@ -42,6 +42,7 @@ export class TrackEngine {
 
   constructor(private commit?: Commit) {}
 
+  get activeMap() { return structuredClone(this.doc?.map); }
   get activeMapId() { return this.doc?.map.id; }
   get document() { return structuredClone(this.doc); }
   get pendingPlan() { return structuredClone(this.pending?.plan); }
@@ -103,8 +104,12 @@ export class TrackEngine {
 
   moveNotes(noteIds: string[], deltaBeats: number) {
     const ids = new Set(noteIds);
-    return this.edit('Move notes', { notes: this.doc.notes.map(n => ids.has(n.id)
-      ? { ...n, baseStartBeats: Math.max(0, n.baseStartBeats + deltaBeats) } : n) });
+    const rendered = this.getRenderedNotes();
+    for (const note of rendered) {
+      if (ids.has(note.id)) deltaBeats = Math.max(deltaBeats, -note.startBeats);
+    }
+    return this.edit('Move notes', { notes: this.doc.notes.map((n, i) => ids.has(n.id)
+      ? { ...n, baseStartBeats: rendered[i].startBeats + deltaBeats, manualTiming: true } : n) });
   }
 
   async setVelocities(updates: { id: string; velocity: number }[]) {

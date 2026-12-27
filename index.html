@@ -2,20 +2,39 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Drum Programmer</title>
-  <style>
-    body {
-      margin: 0;
-      padding: 4px;
-      background: #1A1B1D;
-      color: #BAC3CA;
-      font: 700 11px/26px Helvetica, Arial, sans-serif;
-      text-align: center;
-    }
-  </style>
+  <link rel="stylesheet" href="dist/main.css">
 </head>
 <body>
-  <main role="status">Connecting to LUNA…</main>
+  <header>
+    <strong id="track"></strong>
+    <label><input id="unmapped" type="checkbox" checked>Hide Unmapped</label>
+    <label><input id="unused" type="checkbox" checked>Hide Unused</label>
+    <label><input id="snap" type="checkbox" checked>Snap</label>
+    <select id="division" aria-label="Grid division">
+      <option value="1_4">1/4</option>
+      <option value="1_8">1/8</option>
+      <option value="1_16" selected>1/16</option>
+      <option value="1_32">1/32</option>
+      <option value="1_64">1/64</option>
+    </select>
+    <select id="modifier" aria-label="Grid modifier">
+      <option value="normal">Normal</option>
+      <option value="triplet">Triplet</option>
+      <option value="dotted">Dotted</option>
+    </select>
+    <label>Zoom<input id="zoom" type="range" min="16" max="384" value="96"></label>
+  </header>
+  <div role="status">Connecting to LUNA…</div>
+  <main>
+    <div id="extent"></div>
+    <div id="viewport">
+      <canvas aria-label="Drum hits"></canvas>
+      <div id="playhead"></div>
+    </div>
+    <div id="labels"></div>
+  </main>
   <script src="vendor/luna.global.js"></script>
   <script src="dist/main.js"></script>
 </body>
