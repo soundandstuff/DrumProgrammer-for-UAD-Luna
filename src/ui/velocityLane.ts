@@ -4,7 +4,8 @@ import type { EditLock } from './drumGrid';
 type Stem = Velocity & { x: number; active: boolean };
 
 export function mountVelocityLane(main: HTMLElement, grid: HTMLCanvasElement, lock: EditLock,
-                                  selected: () => Velocity[], save: (updates: Velocity[]) => Promise<void>, signal: AbortSignal) {
+                                  selected: () => Velocity[], save: (updates: Velocity[]) => Promise<void>, signal: AbortSignal,
+                                  onPreview?: (velocities: Map<string, number> | null) => void) {
   const lane = document.createElement('div');
   lane.id = 'velocity';
   lane.innerHTML = '<span>Velocity<br><output aria-live="off"></output></span><canvas aria-label="Note velocities"></canvas>';
@@ -31,7 +32,8 @@ export function mountVelocityLane(main: HTMLElement, grid: HTMLCanvasElement, lo
     // Draw selected caps last so stems sharing a beat cannot cover them.
     const caps = [];
     for (const { id, velocity, x, active } of stems) {
-      const value = drag?.targets.has(id) ? shiftedVelocity(velocity, drag.delta) : velocity;
+      const base = drag?.targets.get(id);
+      const value = drag && base !== undefined ? shiftedVelocity(base, drag.delta) : velocity;
       const left = Math.round(x * scale), top = Math.round(stemTop(value, height) * scale);
       const color = velocityColor(value);
       const half = active ? 2 * unit : unit;
@@ -95,6 +97,7 @@ export function mountVelocityLane(main: HTMLElement, grid: HTMLCanvasElement, lo
   function cancel() {
     if (!drag) return;
     finish();
+    onPreview?.(null);
     readout();
     paint();
   }
@@ -102,8 +105,10 @@ export function mountVelocityLane(main: HTMLElement, grid: HTMLCanvasElement, lo
   canvas.addEventListener('pointermove', event => {
     if (drag?.pointer !== event.pointerId) return;
     drag.delta = velocityDelta(drag.origin - event.clientY, canvas.clientHeight);
+    const { targets, delta } = drag;
+    if (onPreview) onPreview(new Map(Array.from(targets, ([id, base]) => [id, shiftedVelocity(base, delta)])));
+    else paint();
     readout();
-    paint();
   }, { signal });
   canvas.addEventListener('pointerup', event => {
     if (drag?.pointer !== event.pointerId) return;
@@ -113,8 +118,9 @@ export function mountVelocityLane(main: HTMLElement, grid: HTMLCanvasElement, lo
     const changed = updates.some(update => targets.get(update.id) !== update.velocity);
     if (!changed) return cancel();
     drag.delta = delta;
+    if (onPreview) onPreview(new Map(updates.map(u => [u.id, u.velocity])));
+    else paint();
     readout();
-    paint();
     finish();
     void lock.commit(() => save(updates)).then(readout);
   }, { signal });

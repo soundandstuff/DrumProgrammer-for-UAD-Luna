@@ -4,6 +4,8 @@ type SliderOptions = {
   label: string;
   min: number;
   max: number;
+  center?: number;
+  snapRadius?: number;
   value: number;
   output?: HTMLOutputElement;
   format?: (value: number) => string;
@@ -16,8 +18,14 @@ type SliderOptions = {
 };
 
 export function bindSlider(root: HTMLElement, signal: AbortSignal, config: SliderOptions) {
-  const { min, max, lock, format = String } = config;
-  root.innerHTML = '<div class="track"><div class="fill"></div><div class="thumb"></div></div>';
+  const { min, max, center, snapRadius = 1, lock, format = String } = config;
+  const tick = center === undefined ? '' : '<div class="center-tick"></div>';
+  root.innerHTML = `<div class="track">${tick}<div class="fill"></div><div class="thumb"></div></div>`;
+  const percent = (v: number) => (v - min) * 100 / (max - min);
+  if (center !== undefined) {
+    root.classList.add('bipolar');
+    root.style.setProperty('--center', percent(center) + '%');
+  }
   root.setAttribute('role', 'slider');
   root.setAttribute('aria-label', config.label);
   root.setAttribute('aria-valuemin', String(min));
@@ -27,7 +35,11 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
   let drag: { pointer: number; before: number; listeners: AbortController } | undefined;
 
   function render() {
-    root.style.setProperty('--position', (value - min) * 100 / (max - min) + '%');
+    root.style.setProperty('--position', percent(value) + '%');
+    if (center !== undefined) {
+      root.style.setProperty('--fill-left', percent(Math.min(value, center)) + '%');
+      root.style.setProperty('--fill-width', Math.abs(value - center) * 100 / (max - min) + '%');
+    }
     root.setAttribute('aria-valuenow', String(value));
     const text = format(value);
     root.setAttribute('aria-valuetext', text);
@@ -69,7 +81,9 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
   function move(event: PointerEvent) {
     if (event.pointerId !== drag?.pointer) return;
     const { left, width } = root.getBoundingClientRect();
-    if (width) update(min + (event.clientX - left) / width * (max - min));
+    if (!width) return;
+    const raw = min + (event.clientX - left) / width * (max - min);
+    update(center !== undefined && Math.abs(raw - center) <= snapRadius ? center : raw);
   }
 
   root.addEventListener('pointerdown', event => {
@@ -91,6 +105,13 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
     if (root.isConnected) root.setPointerCapture(event.pointerId);
     config.onDragStart?.();
     move(event);
+  }, { signal });
+
+  if (center !== undefined) root.addEventListener('dblclick', () => {
+    if (disabled || drag || value === center) return;
+    update(center);
+    config.onPreviewEnd?.();
+    config.save?.(center);
   }, { signal });
 
   root.addEventListener('keydown', event => {

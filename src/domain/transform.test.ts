@@ -123,3 +123,19 @@ it('rejects invalid settings and unsafe ticks', () => {
   expect(() => gridTicks('1_1', 'normal', Number.MAX_SAFE_INTEGER)).toThrow(/safe integer/);
   expect(() => applyTransforms([note('a', 100_000)], null, null)).toThrow(/safe integer/);
 });
+
+it('compresses toward the scoped base mean without overshooting or changing manual hits', () => {
+  const notes = [
+    { ...note('a'), baseVelocity: 40 },
+    { ...note('b'), baseVelocity: 101 },
+    { ...note('c', 1, 'chorus'), baseVelocity: 10, manualVelocity: true },
+  ];
+  const velocities = (maxVelocityChange: number, scope: TransformScope) =>
+    applyTransforms(notes, null, { ...jitter, maxVelocityChange }, { scope }).map(n => n.velocity);
+  const verse: TransformScope = { kind: 'clips', clipIds: ['verse'] };
+  expect(velocities(-15, verse)).toEqual([55, 86, 10]);
+  expect(velocities(-30, verse)).toEqual([71, 71, 10]);
+  expect(velocities(-60, verse)).toEqual([71, 71, 10]);
+  expect(velocities(-30, { kind: 'selection', noteIds: ['b', 'c'] })).toEqual([40, 56, 10]);
+  expect(velocities(-30, { kind: 'selection', noteIds: ['a'] })).toEqual([40, 101, 10]);
+});

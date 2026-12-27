@@ -180,11 +180,27 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     () => { if (!blocking()) engine.preview(); }, options.signal);
   const velocityLane = mountVelocityLane(main, canvas, lock,
     () => hits.filter(hit => selected.has(hit.id)).map(hit => ({ id: hit.id, velocity: velocityOf(hit) })),
-    updates => adapter.engine.setVelocities(updates), options.signal);
+    updates => adapter.engine.setVelocities(updates), options.signal, velocities => {
+      previewVelocities = velocities ?? undefined;
+      draw();
+    });
 
-  function updateBar() {
+  function selectTrack() {
+    if (blocking()) return;
+    selected.clear();
+    updateBar(transforms.selectTrackScope);
+    draw();
+  }
+  track.addEventListener('click', selectTrack, options);
+  track.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    selectTrack();
+  }, options);
+
+  function updateBar(update = transforms.update) {
     velocityLane.readout();
-    transforms.update({
+    update({
       trackId, selected, clips: trackId ? adapter.clipOffsets : new Map(),
       lunaSelectedClips: new Set(trackId ? adapter.selectedClipIds : []),
       selectedClips: new Set(hits.filter(hit => selected.has(hit.id)).map(hit => hit.clipId)),
@@ -339,7 +355,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     updatePicker();
     remap.update(map, trackId ? engine.pendingMap : undefined, trackId ? engine.pendingPlan?.unmatched : []);
     updateLock();
-    track.title = track.textContent;
+    track.title = track.textContent + ' — Click to switch scope to the whole track';
     const notes = trackId ? adapter.engine.getRenderedNotes() : [];
     pitches = engine.sourceMapConfirmed ? [] : notes.map(n => n.pitch);
     updateSource();

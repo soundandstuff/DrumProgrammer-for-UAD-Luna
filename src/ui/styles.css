@@ -35,7 +35,8 @@ header {
   background: var(--luna-list-color-column-header);
 }
 
-strong { flex: 1 1 160px; }
+#track { flex: 1 1 160px; cursor: pointer; }
+#track:hover, #track:focus-visible { background: var(--luna-list-color-selected-row); }
 strong, button {
   overflow: hidden;
   white-space: nowrap;
@@ -82,6 +83,18 @@ button:active, [role=status] { color: var(--luna-list-color-current); }
   height: 100%;
   border-radius: inherit;
   background: var(--luna-list-color-current);
+}
+.bipolar .fill {
+  margin-left: var(--fill-left);
+  width: var(--fill-width);
+}
+.center-tick {
+  position: absolute;
+  left: var(--center);
+  top: -4px;
+  width: 1px;
+  height: 12px;
+  background: var(--luna-list-color-text-detail);
 }
 [role=slider] .thumb {
   position: absolute;
@@ -215,8 +228,24 @@ canvas { display: block; touch-action: none; }
 #transforms fieldset { flex: 1 1 480px; }
 #transforms button { width: auto; }
 #transforms [hidden] { display: none; }
-#transforms select[multiple] { height: 36px; max-width: 165px; }
-#transforms output { min-width: 32px; }
+/* Reserve the same space in every scope so the controls wrap identically. */
+.clip-picker { position: relative; flex: 0 0 132px; }
+#transforms .clip-picker > button { width: 132px; max-width: 132px; cursor: pointer; }
+.clip-popover {
+  position: absolute;
+  z-index: 2;
+  top: 100%;
+  left: 0;
+  padding: 6px;
+  max-height: 45vh;
+  overflow: auto;
+  white-space: nowrap;
+  background: var(--luna-list-color-column-header);
+  border: 1px solid var(--luna-list-color-border);
+  box-shadow: 0 3px 8px #0008;
+}
+#transforms output { min-width: 32px; font-variant-numeric: tabular-nums; }
+#transforms .bipolar + output { min-width: 42px; }
 #transforms :is(button, select):disabled { opacity: 0.45; }
 
 #maps { display: flex; gap: 4px; }

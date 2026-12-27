@@ -72,7 +72,8 @@ available across sessions on this computer.
 **Note Vel** shows the selected hit’s velocity or the range across selected
 hits. It updates during selection and dragging. Stems and caps progress from
 blue and teal through green, gold and orange to red at 127. White outlines
-mark selected caps.
+mark selected caps. With **Velocity Colors** on, diamonds change color as
+you drag the stems.
 
 Drag a stem up or down to change a hit’s velocity from 1 to 127. Drag a
 selected stem to shift the whole selection, including hits outside the view.
@@ -90,16 +91,21 @@ it picks **Clips** for MIDI clips overlapping the LUNA timeline selection on
 the focused track, or **Track** if none overlap. A manual choice stays in
 effect until the track, selected hits or selected clips change.
 
-For **Clips**, select entries in the list or click **Use selected hits’ clips**.
-Changing scope recalls that group’s settings without editing notes.
+Click the track name or focus it and press Enter or Space to clear the hit
+selection and switch to **Track**. For **Clips**, open the clip picker and
+check clips or choose **Use selected hits’ clips**. Press Escape or click
+outside to close it. Changing scope recalls the group’s settings without
+moving the grid or editing notes.
 
 - **Quantize** moves hits toward the chosen division. Strength controls how
   far they move. Swing delays alternate grid points. These controls work
   independently of the grid’s **Snap** setting.
-- **Humanize** varies timing in thousandths of a beat and velocity in whole
-  steps. Drag **Humanize Vel** from ±0 to ±30 to preview velocity handles,
-  **Note Vel** and optional **Velocity Colors**. **Re-roll seed** changes
-  the pattern while keeping both amounts.
+- **Humanize** varies timing in thousandths of a beat. Drag **Humanize Vel**
+  right for seeded variation up to ±30 or left to bring velocities closer to
+  the scope’s average. At −100%, hits converge on the rounded average.
+  The slider snaps near zero. Double-click to reset it to zero. Handles,
+  **Note Vel** and **Velocity Colors** update as you drag. **Re-roll seed**
+  changes the random pattern while keeping both amounts.
 
 Notes with a missing note-off or zero length keep their timing and pitch.
 Velocity and mute edits still apply.
@@ -240,9 +246,10 @@ const rendered = applyTransforms(
   delaying every second subdivision by half a step). Strength runs from 0
   (original timing) to 1 (nearest swung point). Ties go to the later point.
 - Humanize runs after quantize. The seed and note ID determine independent
-  timing and velocity offsets, so reordering notes leaves the result stable.
-  Offsets stay within the configured amounts. Timing stops at zero and MIDI
-  velocity stays within 1–127 in whole steps.
+  timing and velocity offsets for positive amounts. Negative `maxVelocityChange`
+  compresses toward the mean base velocity of all notes in that scope, reaching
+  full compression at −30 and below. Timing stops at zero and MIDI velocity
+  stays within 1–127 in whole steps.
 - Each result preserves the canonical fields and adds `startBeats`, `tick` and
   `velocity`. Only `tick` rounds to the nearest tick. Setting amounts to zero
   restores the exact base timing and velocity. The default `ticksPerBeat` is
@@ -316,3 +323,4 @@ mute undo step. Incomplete notes cannot be rewritten.
 | 8 | Map picker, local imports, automatic switching and inline unmatched articulation decisions |
 | 10 | Source library confirmation, slider release fixes, live velocity values, colored stems and floating window support |
 | 11 | Session save fixes, group velocity editing, synchronized zoom, custom sliders and optional velocity colors |
+| 13 | Live diamond colors, bipolar velocity humanization, compact clip picker and track scope shortcut |

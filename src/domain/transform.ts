@@ -78,7 +78,13 @@ export function scopeMatcher(scope: TransformScope): (note: CanonicalNote) => bo
   }
 }
 
-function prepareTransform({ scope, quantize, humanize }: TrackDocument['transforms'][number]) {
+type PreparedHumanize = HumanizeConfig & { meanVelocity: number };
+
+function prepareTransform(
+  { scope, quantize, humanize }: TrackDocument['transforms'][number],
+  notes: readonly CanonicalNote[],
+) {
+  const matches = scopeMatcher(scope);
   if (quantize) {
     if (!Number.isFinite(quantize.gridBeats) || quantize.gridBeats <= 0) {
       throw new RangeError('gridBeats must be positive and finite');
@@ -89,9 +95,19 @@ function prepareTransform({ scope, quantize, humanize }: TrackDocument['transfor
   if (humanize) {
     if (!Number.isFinite(humanize.seed)) throw new RangeError('seed must be finite');
     checkAmount('maxOffsetBeats', humanize.maxOffsetBeats);
-    checkAmount('maxVelocityChange', humanize.maxVelocityChange);
+    if (!Number.isFinite(humanize.maxVelocityChange)) throw new RangeError('Invalid maxVelocityChange');
   }
-  return { matches: scopeMatcher(scope), quantize, humanize };
+  let meanVelocity = 0;
+  if (humanize && humanize.maxVelocityChange < 0) {
+    let sum = 0, count = 0;
+    for (const note of notes) {
+      if (!matches(note)) continue;
+      sum += note.baseVelocity;
+      count++;
+    }
+    if (count) meanVelocity = sum / count;
+  }
+  return { matches, quantize, humanize: humanize && { ...humanize, meanVelocity } };
 }
 
 function quantizeStart(base: number, { gridBeats, strength, swing }: QuantizeConfig): number {
@@ -126,7 +142,7 @@ function noteRandom(seed: number, id: string) {
 function renderNote(
   note: CanonicalNote,
   quantize: QuantizeConfig | null,
-  humanize: HumanizeConfig | null,
+  humanize: PreparedHumanize | null,
   ticksPerBeat: number,
 ): RenderedNote {
   let startBeats = note.baseStartBeats;
@@ -139,9 +155,11 @@ function renderNote(
     const dynamics = random() * 2 - 1;
     if (!note.manualTiming) startBeats += timing * humanize.maxOffsetBeats;
     if (!note.manualVelocity && humanize.maxVelocityChange) {
-      const limit = Math.floor(humanize.maxVelocityChange);
-      velocity = Math.round(velocity + dynamics * limit);
-      velocity = Math.max(1, Math.min(127, velocity));
+      const amount = humanize.maxVelocityChange;
+      const next = amount < 0
+        ? velocity + (humanize.meanVelocity - velocity) * Math.min(1, -amount / 30)
+        : velocity + dynamics * Math.floor(amount);
+      velocity = Math.max(1, Math.min(127, Math.round(next)));
     }
   }
 
@@ -156,11 +174,11 @@ export function applyScopedTransforms(
   ticksPerBeat = LUNA_TICKS_PER_BEAT,
 ): RenderedNote[] {
   checkResolution(ticksPerBeat);
-  const entries = transforms.map(prepareTransform);
+  const entries = transforms.map(entry => prepareTransform(entry, notes));
 
   return notes.map(note => {
     let quantize: QuantizeConfig | null = null;
-    let humanize: HumanizeConfig | null = null;
+    let humanize: PreparedHumanize | null = null;
     for (const entry of entries) {
       if (!entry.matches(note)) continue;
       quantize = entry.quantize ?? quantize;
