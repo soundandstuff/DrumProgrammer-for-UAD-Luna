@@ -6,6 +6,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Linked velocity lane with drag previews for individual hits and selections.
+  Manual edits keep the requested velocity while humanize is active.
+- Non-destructive quantize and humanize controls for tracks, clips and
+  selected hits, with separate resets and saved settings for each scope.
+
 - Drum grid with instrument audition, independent row filters, horizontal zoom,
   a session playhead and snapped or free moves for individual hits and groups.
   Manual moves preserve rendered timing offsets and leave velocity independent.
