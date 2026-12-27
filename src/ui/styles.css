@@ -199,3 +199,24 @@ canvas { display: block; touch-action: none; }
 #remap button + button { margin-left: 4px; }
 #maps select:disabled, #remap:disabled { opacity: 0.55; }
 [role=status] { overflow-wrap: anywhere; }
+
+#source:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  background: var(--luna-list-color-selected-row);
+}
+#library { max-width: min(300px, 70vw); }
+#source button { width: auto; }
+#confirm {
+  color: var(--luna-list-color-list-body);
+  background: var(--luna-list-color-current);
+}
+#confirm:focus-visible { outline-color: currentColor; outline-offset: -3px; }
+#dismiss { background: transparent; border: 0; }
+#velocity output { color: white; }

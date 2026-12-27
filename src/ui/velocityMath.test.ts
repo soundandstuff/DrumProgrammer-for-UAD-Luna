@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { shiftedVelocity, stemTop, velocityDelta } from './velocityMath';
+import { selectedVelocity, velocityColor, shiftedVelocity, stemTop, velocityDelta } from './velocityMath';
 import { gridParts, settingsFor } from './transformBar';
 
 it('leaves a grab handle at minimum velocity and maps a full drag to the whole range', () => {
@@ -26,4 +26,11 @@ it('matches exact clip sets without inheriting settings from another scope', () 
   expect(settingsFor(settings, { kind: 'clips', clipIds: ['a', 'b'] }).quantize).toEqual(quantize);
   expect(settingsFor(settings, { kind: 'clips', clipIds: ['a'] }).quantize.strength).toBe(0);
   expect(settingsFor(settings, { kind: 'selection', noteIds: ['a', 'b'] }).quantize.strength).toBe(0);
+});
+
+it('shows the selected range and colors velocity from cool through gold to red', () => {
+  expect(selectedVelocity([])).toBe('Note Vel: —');
+  expect(selectedVelocity([108])).toBe('Note Vel: 108');
+  expect(selectedVelocity([112, 84, 94])).toBe('Note Vel: 84–112');
+  expect([1, 95, 118, 127].map(velocityColor)).toEqual(['#6490B6', '#FFBB00', '#FC6D27', '#EF4444']);
 });

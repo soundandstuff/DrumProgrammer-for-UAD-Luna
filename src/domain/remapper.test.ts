@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { BUILT_IN_MAPS, detectBuiltInMapForPlugin, getBuiltInMap } from './builtInMaps';
 import { parseDrumMapJson } from './mapParser';
-import { applyRemapDecisions, canonicalizeNotes, planRemap } from './remapper';
+import { applyRemapDecisions, canonicalizeNotes, detectBestSourceMap, planRemap } from './remapper';
 import type { DrumMap, TrackDocument } from './types';
 
 const gm = getBuiltInMap('gm')!;
@@ -142,4 +142,17 @@ it('rejects invalid redirect pitches', () => {
       { targetMapId: 'gm', source: { articulationId: 'stack' }, decision: { kind: 'redirect', midi } },
     ])).toThrow(RangeError);
   }
+});
+
+it('ranks distinct pitch coverage before plugin hints and map specificity', () => {
+  const custom = { ...ml, id: 'custom', entries: ml.entries.filter(e => [36, 66].includes(e.midi)) };
+  const maps = [gm, ml, custom];
+  const pitches = [36, 36, 66];
+  expect(detectBestSourceMap(pitches, maps, 'gm')).toMatchObject([
+    { map: { id: 'custom' }, matched: 2, percent: 100 },
+    { map: { id: ml.id }, matched: 2, percent: 100 },
+    { map: { id: gm.id }, matched: 1, percent: 50 },
+  ]);
+  expect(detectBestSourceMap(pitches, maps, ml.id)[0].map).toBe(ml);
+  expect(detectBestSourceMap([], maps)).toEqual([]);
 });

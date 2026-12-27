@@ -1,3 +1,4 @@
+import { getBuiltInMap } from '../domain/builtInMaps';
 import { applyRemapDecisions, canonicalizeNotes, type RawNote } from '../domain/remapper';
 import { applyScopedTransforms, LUNA_TICKS_PER_BEAT, scopeMatcher } from '../domain/transform';
 import type {
@@ -44,6 +45,7 @@ export class TrackEngine {
   constructor(private commit?: Commit) {}
 
   get activeMap() { return structuredClone(this.doc?.map); }
+  get sourceMapConfirmed() { return this.doc?.sourceMapConfirmed === true; }
   get sourceMapId() { return this.doc?.sourceMapId; }
   get activeMapId() { return this.doc?.map.id; }
   get document() { return structuredClone(this.doc); }
@@ -88,6 +90,8 @@ export class TrackEngine {
       version: 1, trackId, map: structuredClone(map), sourceMapId: map.id,
       targetMapId: null, transforms: [], decisions: [],
       ...previous, notes: next,
+      // Saved documents from before source selection already have a configured map.
+      sourceMapConfirmed: previous?.sourceMapConfirmed ?? !!previous,
     };
     if (!previous || saved) this.pending = undefined;
     if (this.pending) this.preview(this.pending.map, this.pending.decisions);
@@ -100,14 +104,29 @@ export class TrackEngine {
     if ((customNames[key] ?? '') === name) return;
     if (name) customNames[key] = name;
     else delete customNames[key];
-    await this.edit('Rename instrument', { customNames });
+    await this.edit('Rename instrument', { customNames }, true);
   }
 
-  private async edit(label: string, patch: Partial<Document>) {
+  async setInitialSourceMap(mapId: string, catalog: readonly DrumMap[] = []) {
+    const map = mapId === this.activeMapId ? this.doc.map
+      : catalog.find(m => m.id === mapId) ?? getBuiltInMap(mapId);
+    if (!map) throw new Error('Unknown source map');
+    const ids = new Map(map.entries.map(entry => [entry.midi, entry.articulationId]));
+    const current = this.getRenderedNotes();
+    const notes = this.doc.notes.map((note, i) => ({
+      ...note, originalMidi: current[i].pitch, userMuted: current[i].muted,
+      articulationId: ids.get(current[i].pitch) ?? null,
+    }));
+    await this.edit('Set source map', {
+      map, sourceMapId: map.id, sourceMapConfirmed: true, notes, targetMapId: null, decisions: [],
+    }, true);
+  }
+
+  private async edit(label: string, patch: Partial<Document>, displayOnly = false) {
     if (this.busy) throw new Error('Edit in progress');
     const next = { ...this.doc, ...structuredClone(patch) };
     // A display-only edit must never reconcile or rewrite MIDI.
-    const rendered = patch.customNames ? null : render(next);
+    const rendered = displayOnly ? null : render(next);
     this.busy = true;
     try {
       if (patch.map) this.notify();
@@ -184,7 +203,7 @@ export class TrackEngine {
 
   async requestMapSwitch(map: DrumMap) {
     const groups = this.preview(map);
-    if (!groups.length) await this.edit('Switch map', { map, targetMapId: map.id });
+    if (!groups.length) await this.edit('Switch map', { map, targetMapId: map.id, sourceMapConfirmed: true });
     return groups;
   }
 
@@ -196,7 +215,7 @@ export class TrackEngine {
     const plan = applyRemapDecisions(this.doc.notes, map, all);
     if (plan.unmatched.length) return this.showPlan(map, all, plan);
     // Keep the original unresolved rows available until Apply succeeds.
-    await this.edit('Switch map', { map, targetMapId: map.id, decisions: all });
+    await this.edit('Switch map', { map, targetMapId: map.id, decisions: all, sourceMapConfirmed: true });
     return [];
   }
 }

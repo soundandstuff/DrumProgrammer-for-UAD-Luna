@@ -72,6 +72,7 @@ export class LunaAdapter {
   }
 
   get trackId() { return this.track === this.session.focusedTrack.value ? this.track?.id : undefined; }
+  get sourceHint() { return detectBuiltInMapForPlugin(this.plugin ?? '')?.id; }
   get trackName() { return this.track?.name.value; }
   get clipOffsets() { return new Map(this.clips.map(c => [c.id, (c.start.value ?? 0) / beat])); }
   get playhead() { return this.session.transport.tick / beat; }
@@ -199,6 +200,8 @@ export class LunaAdapter {
     for (const clip of clips) this.stops.push(clip.midi.notes.onChange(this.changed));
 
     const plugin = track.effects.byId('instrument')?.pluginName.value;
+    const changed = plugin !== this.plugin;
+    this.plugin = plugin;
     const map = detectBuiltInMapForPlugin(plugin ?? '');
     const rows = read(clips);
     const snapshot = JSON.stringify(rows);
@@ -213,10 +216,8 @@ export class LunaAdapter {
       this.engine.loadFromClips(track.id, rows.map(r => ({
         ...r, id: this.ids[r.key], startBeats: r.tick / beat,
       })), source ?? getBuiltInMap('gm')!, restore ? saved?.doc ?? null : undefined);
-    } else if (clipsChanged) refresh();
-    const changed = plugin !== this.plugin;
-    this.plugin = plugin;
-    if (changed && !restore && !replay) {
+    } else if (clipsChanged || changed) refresh();
+    if (changed && !restore && !replay && this.engine.sourceMapConfirmed) {
       if (map && map.id !== this.engine.activeMapId) await this.engine.requestMapSwitch(map);
       else if (this.engine.pendingPlan) this.engine.preview();
     }

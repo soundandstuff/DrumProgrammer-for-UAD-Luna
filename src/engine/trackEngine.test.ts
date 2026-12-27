@@ -133,3 +133,35 @@ it('persists independent instrument names per track and clears whitespace overri
   await engine.setCustomName('articulation:kick', '  ');
   expect(engine.customNames).toEqual({ 'articulation:kick:alternative': 'Spare', 'pitch:120': 'Extra' });
 });
+
+it('confirms an imported source without writing MIDI or collapsing alternative pitches', async () => {
+  const gm = getBuiltInMap('gm')!;
+  const custom = { ...getBuiltInMap('ml-drums')!, id: 'custom' };
+  const rows = [42, 67, 120].map((pitch, i) => ({
+    id: String(i), clipId: 'c', pitch, channel: 9, muted: false,
+    startBeats: i, velocity: 80, durationBeats: 0.1,
+  }));
+  const engine = new TrackEngine(async (_, doc, notes) => {
+    expect(notes).toBeNull();
+    expect(doc.map.id).toBe(doc.sourceMapConfirmed ? custom.id : gm.id);
+  });
+  engine.loadFromClips('kit', rows, gm);
+  await engine.setCustomName('key', 'My kit');
+  engine.loadFromClips('kit', rows, gm, engine.document);
+  expect(engine.sourceMapConfirmed).toBe(false);
+  engine.preview(custom);
+  await engine.setInitialSourceMap(custom.id, [custom]);
+  expect(engine.document).toMatchObject({
+    sourceMapConfirmed: true, sourceMapId: custom.id, targetMapId: null, decisions: [],
+  });
+  expect(engine.pendingPlan).toBeUndefined();
+  expect(engine.getRenderedNotes()).toMatchObject([
+    { pitch: 42, articulationId: 'hi-hat closed edge' },
+    { pitch: 67, articulationId: 'hi-hat closed edge' },
+    { pitch: 120, articulationId: null },
+  ]);
+  const legacy = engine.document;
+  delete legacy.sourceMapConfirmed;
+  engine.loadFromClips('kit', rows, gm, legacy);
+  expect(engine.sourceMapConfirmed).toBe(true);
+});

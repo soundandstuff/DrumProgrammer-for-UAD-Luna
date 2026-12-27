@@ -1,3 +1,4 @@
+import { bindSlider } from './slider';
 import { gridBeats, type GridDivision, type GridModifier } from '../domain/transform';
 import type { HumanizeConfig, QuantizeConfig, TrackDocument, TransformScope } from '../domain/types';
 import type { EditLock } from './drumGrid';
@@ -56,7 +57,7 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
   const controls = bar.querySelector('fieldset')!;
   let view: View;
   let bindings = new AbortController();
-  let slider: { input: HTMLInputElement; pointer: number } | undefined;
+  let cancelSliders: (() => void)[] = [];
 
   // The controls keep the same order across renders. Disabling the bar can
   // blur the active element before the first render of a commit.
@@ -74,7 +75,7 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
   function render() {
     const restoreFocus = rememberFocus();
     bindings.abort();
-    finish();
+    cancelSliders = [];
     bindings = new AbortController();
     const options = { signal: bindings.signal };
     const clipIds = Array.from(clips.selectedOptions, option => option.value);
@@ -94,7 +95,7 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
       controls.append(button);
     }
     async function submit(action: () => Promise<void>) {
-      if (controls.disabled || bar.disabled || slider) return;
+      if (controls.disabled || bar.disabled) return;
       const restore = rememberFocus();
       await lock.commit(action);
       restore?.();
@@ -106,26 +107,15 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
       input.type = 'range';
       input.max = String(Math.max(max, Math.ceil(value)));
       input.value = String(value);
-      const display = () => output.textContent = input.value + unit;
+      const display = () => {
+        output.textContent = (unit === '±' ? '±' + input.value : input.value + unit);
+        input.setAttribute('aria-valuetext', output.textContent);
+      };
       display();
       input.addEventListener('input', display, options);
-      input.addEventListener('change', () => {
-        if (slider?.input === input) finish();
-        submit(() => save(input.valueAsNumber));
-      }, options);
-      input.addEventListener('pointerdown', event => {
-        if (event.button !== 0 || !lock.begin('slider')) return event.preventDefault();
-        slider = { input, pointer: event.pointerId };
-        input.setPointerCapture(event.pointerId);
-      }, options);
-      input.addEventListener('pointerup', event => {
-        if (slider?.pointer === event.pointerId) finish();
-      }, options);
-      for (const type of ['pointercancel', 'lostpointercapture'] as const) {
-        input.addEventListener(type, event => {
-          if (slider?.pointer === event.pointerId) cancel();
-        }, options);
-      }
+      cancelSliders.push(bindSlider(input, options.signal, {
+        lock, save: value => submit(() => save(value)),
+      }));
       label.append(name, input, output);
       controls.append(label);
     }
@@ -152,23 +142,14 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     button('Reset quantize', () => setQuantize({ ...q, strength: 0, swing: 0 }, scope));
     controls.append('Humanize');
     range('Timing', h.maxOffsetBeats * 1000, 125, '‰', v => setHumanize({ ...h, maxOffsetBeats: v / 1000 }, scope));
-    range('Velocity', h.maxVelocityChange, 127, '', v => setHumanize({ ...h, maxVelocityChange: v }, scope));
+    range('Humanize Vel', h.maxVelocityChange, 127, '±', v => setHumanize({ ...h, maxVelocityChange: v }, scope));
     button(`Re-roll seed (${h.seed})`, () => setHumanize({ ...h, seed: h.seed + 1 }, scope));
     button('Reset humanize', () => setHumanize({ ...h, maxOffsetBeats: 0, maxVelocityChange: 0 }, scope));
     restoreFocus?.();
   }
 
-  function finish() {
-    if (!slider) return;
-    const { input, pointer } = slider;
-    slider = undefined;
-    if (input.hasPointerCapture(pointer)) input.releasePointerCapture(pointer);
-    lock.end();
-  }
-
   function cancel() {
-    if (!slider) return;
-    render();
+    cancelSliders.forEach(stop => stop());
   }
 
   function update(next: View) {
@@ -196,7 +177,6 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
   }, { signal });
   function dispose() {
     bindings.abort();
-    finish();
     bar.remove();
   }
   return { update, cancel, bar, dispose };

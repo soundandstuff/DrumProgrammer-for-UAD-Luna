@@ -68,6 +68,7 @@ export interface RemapPlan {
 
 // TrackEngine owns this snapshot. Rendering never overwrites the canonical notes.
 export interface TrackDocument {
+  sourceMapConfirmed?: boolean;
   version: 1;
   trackId: string;
   targetMapId: string | null;

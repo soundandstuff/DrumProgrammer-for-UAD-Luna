@@ -6,6 +6,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Source library suggestions ranked by distinct pitch coverage across built-in
+  and imported maps. Confirm or dismiss once per track without changing MIDI.
+- Live **Note Vel** values for single hits, selections and velocity drags.
+  Velocity colors rise from cool blue to red, with outlined caps for selections.
+- Floating window support alongside the LUNA editor.
+
 - Double-click an instrument name to rename it for the current track.
   Choose **Reset to default** to restore the original name.
 - Hold the speaker icon beside a name to audition the note. Clicking the
@@ -41,6 +47,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   edits, live audition and MockEngine integration tests.
 
 ### Fixed
+
+- Instrument changes suggest a source until confirmation, preventing premature
+  remaps. Previously saved tracks retain their configured maps.
+- Zoom and transform sliders release cleanly on mouse or pointer release,
+  cancellation and window blur. Keyboard adjustments retain focus.
+- **Humanize Vel** now shows the variation amount with a ± sign.
 
 - Prevent simultaneous drum map imports in separate editor pages from overwriting each other.
 - Preserve external LUNA timing and velocity edits under active transforms.
