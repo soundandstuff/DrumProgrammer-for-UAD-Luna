@@ -22,13 +22,19 @@ it('shows compression percentages, neutral zero and positive variation', () => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('toggles active clips, uses selected hits and remembers an explicit Track scope', () => {
+function setup() {
+  let velocity: EventTarget;
   // Only the persistent toolbar elements need identities between renders.
   const inputs: Array<{ checked: boolean }> = [];
   function element() {
     return Object.assign(new EventTarget(), {
       style: { setProperty: vi.fn() }, classList: { add: vi.fn() },
-      setAttribute: vi.fn(), querySelectorAll: () => [],
+      focus: vi.fn(), hasPointerCapture: () => false,
+      getBoundingClientRect: () => ({ left: 0, width: 60 }),
+      setAttribute(this: EventTarget, name: string, value: string) {
+        if (name === 'aria-label' && value === 'Humanize Vel') velocity = this;
+      },
+      querySelectorAll: () => [],
       append: vi.fn(), replaceChildren: vi.fn(), add: vi.fn(),
       querySelector: (selector: string): unknown => elements[selector] ?? element(),
       value: '', textContent: '', hidden: false, checked: false,
@@ -47,11 +53,18 @@ it('toggles active clips, uses selected hits and remembers an explicit Track sco
     },
   }));
   vi.stubGlobal('Option', class {});
+  const lock = { begin: vi.fn(() => true), end: vi.fn(), commit: vi.fn() };
+  const save = vi.fn(), preview = vi.fn();
   const bar = mountTransformBar({ before: vi.fn() } as unknown as HTMLElement,
-    { begin: vi.fn(), end: vi.fn(), commit: vi.fn() }, vi.fn(), vi.fn(), new AbortController().signal);
+    lock, vi.fn(), save, new AbortController().signal, preview);
   const view = { trackId: 'kit', selected: new Set(['hit']), selectedClips: new Set(['a']),
     lunaSelectedClips: new Set(['b']), clips: new Map([['a', 0], ['b', 4]]), settings: [] };
   bar.update(view);
+  return { bar, view, kind, toggle, popover, inputs, list, useSelected, lock, save, preview, velocity: () => velocity };
+}
+
+it('toggles active clips, uses selected hits and remembers an explicit Track scope', () => {
+  const { bar, view, kind, toggle, popover, inputs, list, useSelected } = setup();
   kind.value = 'Clips';
   kind.dispatchEvent(new Event('change'));
   toggle.dispatchEvent(new Event('click'));
@@ -66,4 +79,44 @@ it('toggles active clips, uses selected hits and remembers an explicit Track sco
   bar.update(view);
   expect(kind.value).toBe('Track');
   expect(popover.hidden).toBe(true);
+});
+
+it('saves the velocity reset after the first click commits across a toolbar render', async () => {
+  vi.stubGlobal('window', new EventTarget());
+  const { bar, view, lock, save, velocity } = setup();
+  let finish!: () => void;
+  save.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  lock.commit.mockImplementation(async edit => {
+    bar.setDisabled(true);
+    await edit();
+    bar.setDisabled(false);
+  });
+  const input = velocity();
+  input.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 1, button: 0, clientX: 45 }));
+  window.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1 }));
+  bar.update(view);
+  expect(velocity()).toBe(input);
+  velocity().dispatchEvent(new Event('dblclick'));
+  expect(save.mock.calls.map(([config]) => config.maxVelocityChange)).toEqual([15]);
+  finish();
+  await vi.waitFor(() => expect(save.mock.calls.map(([config]) => config.maxVelocityChange)).toEqual([15, 0]));
+});
+
+it('ignores a velocity double-click during a drag or with an empty selection scope', () => {
+  vi.stubGlobal('window', new EventTarget());
+  const { bar, view, kind, lock, preview, velocity } = setup();
+  velocity().dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 1, button: 0, clientX: 45 }));
+  velocity().dispatchEvent(new Event('dblclick'));
+  bar.cancel();
+  view.selected.clear();
+  bar.update({ ...view, settings: [{
+    scope: { kind: 'selection', noteIds: [] }, quantize: null,
+    humanize: { maxVelocityChange: 12, maxOffsetBeats: 0, seed: 1 },
+  }] });
+  kind.value = 'Selection';
+  kind.dispatchEvent(new Event('change'));
+  preview.mockClear();
+  velocity().dispatchEvent(new Event('dblclick'));
+  expect(preview).not.toHaveBeenCalled();
+  expect(lock.commit).not.toHaveBeenCalled();
 });

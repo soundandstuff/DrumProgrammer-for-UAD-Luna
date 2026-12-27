@@ -85,6 +85,7 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
   let view: View;
   let signature: string | undefined;
   let bindings = new AbortController();
+  let velocity: { key: string; input: HTMLElement; saving: boolean; queued: boolean; reset?: () => void } | undefined;
   let sliders: ReturnType<typeof bindSlider>[] = [];
   const focusable = () => controls.querySelectorAll<HTMLElement>('button, select, [role=slider]');
 
@@ -158,17 +159,40 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
                    save: (v: number) => Promise<void>, preview?: (v: number | null) => void) {
       const label = document.createElement('div');
       label.className = 'slider-label';
-      const input = document.createElement('div');
       const output = document.createElement('output');
       const bipolar = unit === '±';
+      // Keep the double-click target and pending reset across same-scope renders.
+      const key = bipolar ? JSON.stringify([view.trackId, scopeKey(scope)]) : undefined;
+      if (key && velocity?.key !== key) {
+        velocity = { key, input: document.createElement('div'), saving: false, queued: false };
+      }
+      const state = bipolar ? velocity : undefined;
+      const input = state?.input ?? document.createElement('div');
       const format = bipolar ? formatVelocity : (v: number) => v + unit;
       const slider = bindSlider(input, options.signal, {
         label: name === 'Strength' ? 'Quantize Strength' : name === 'Timing' ? 'Humanize Timing' : name,
         min: bipolar ? Math.min(-30, Math.floor(value)) : 0, max, value, format, output, lock, preview,
         center: bipolar ? 0 : undefined, snapRadius: 1,
         onPreviewEnd: () => preview?.(null),
-        save: v => submit(() => save(v)),
+        onDisabledReset: () => {
+          if (state?.saving && !controls.disabled) state.queued = true;
+        },
+        save: async v => {
+          if (!state || v === 0) return submit(() => save(v));
+          state.saving = true;
+          try {
+            await submit(() => save(v));
+          } finally {
+            state.saving = false;
+          }
+          if (state.queued && velocity === state && !signal.aborted) {
+            state.queued = false;
+            state.reset?.();
+          }
+        },
       });
+      // A render during the save may still show the previous zero.
+      if (state) state.reset = slider.reset;
       slider.setDisabled(controls.disabled || bar.disabled);
       sliders.push(slider);
       label.append(name, input, output);
@@ -250,6 +274,7 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     render();
   }, { signal });
   function dispose() {
+    velocity = undefined;
     bindings.abort();
     bar.remove();
   }

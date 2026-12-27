@@ -59,6 +59,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Double-clicking Humanize Vel now saves zero even if the first click is still saving.
 - The grid and saved edits preserve the MIDI timing and pitch of incomplete notes.
 - Humanize Vel displays saved values above ±30.
 - Cancelling a zoom drag restores the original horizontal scroll position.

@@ -11,6 +11,7 @@ type SliderOptions = {
   format?: (value: number) => string;
   preview?: (value: number) => void;
   onDragStart?: () => void;
+  onDisabledReset?: () => void;
   onCancel?: () => void;
   onPreviewEnd?: () => void;
   lock?: EditLock;
@@ -107,11 +108,17 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
     move(event);
   }, { signal });
 
-  if (center !== undefined) root.addEventListener('dblclick', () => {
-    if (disabled || drag || value === center) return;
+  function reset() {
+    if (center === undefined || drag || disabled) return;
     update(center);
     config.onPreviewEnd?.();
     config.save?.(center);
+  }
+
+  if (center !== undefined) root.addEventListener('dblclick', () => {
+    if (drag) return;
+    if (disabled) config.onDisabledReset?.();
+    else if (value !== center) reset();
   }, { signal });
 
   root.addEventListener('keydown', event => {
@@ -132,5 +139,5 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
   signal.addEventListener('abort', cancel, { once: true });
   render();
   setDisabled(false);
-  return { cancel, setDisabled };
+  return { cancel, setDisabled, reset };
 }

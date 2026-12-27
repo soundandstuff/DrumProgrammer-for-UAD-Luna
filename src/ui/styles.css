@@ -84,6 +84,7 @@ button:active, [role=status] { color: var(--luna-list-color-current); }
   border-radius: inherit;
   background: var(--luna-list-color-current);
 }
+.bipolar .track { pointer-events: none; }
 .bipolar .fill {
   margin-left: var(--fill-left);
   width: var(--fill-width);
