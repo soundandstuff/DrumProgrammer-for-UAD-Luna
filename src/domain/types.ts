@@ -1,0 +1,83 @@
+export type ArticulationId = string;
+
+export interface DrumMapEntry {
+  name: string;
+  note: string;
+  midi: number;
+  articulationId: ArticulationId;
+  alternative: boolean;
+}
+
+export interface DrumMap {
+  id: string;
+  name: string;
+  entries: DrumMapEntry[];
+}
+
+export interface CanonicalNote {
+  id: string;
+  clipId: string;
+  originalMidi: number;
+  channel: number;
+  articulationId: ArticulationId | null;
+  baseStartBeats: number;
+  durationBeats: number;
+  baseVelocity: number;
+}
+
+export interface QuantizeConfig {
+  gridBeats: number;
+  strength: number; // 0–1
+  swing: number;
+}
+
+export interface HumanizeConfig {
+  seed: number;
+  maxOffsetBeats: number;
+  maxVelocityChange: number;
+}
+
+export type TransformScope =
+  | { kind: 'track' }
+  | { kind: 'clips'; clipIds: string[] }
+  | { kind: 'selection'; noteIds: string[] };
+
+export type UnmatchedDecision =
+  | { kind: 'redirect'; midi: number }
+  | { kind: 'mute' }
+  | { kind: 'keep' };
+
+type UnmatchedSource =
+  | { articulationId: ArticulationId }
+  | { articulationId: null; originalMidi: number; channel: number };
+
+export interface UnmatchedGroup {
+  source: UnmatchedSource;
+  suggestion: { articulationId: ArticulationId; midi: number } | null;
+  noteIds: string[];
+}
+
+export interface RemapPlan {
+  targetMapId: string;
+  assignments: { noteId: string; midi: number }[];
+  mutedNoteIds: string[];
+  unmatched: UnmatchedGroup[];
+}
+
+// TrackEngine owns this snapshot. Rendering never overwrites the canonical notes.
+export interface TrackDocument {
+  version: 1;
+  trackId: string;
+  targetMapId: string | null;
+  notes: CanonicalNote[];
+  transforms: {
+    scope: TransformScope;
+    quantize: QuantizeConfig | null;
+    humanize: HumanizeConfig | null;
+  }[];
+  decisions: {
+    targetMapId: string;
+    source: UnmatchedSource;
+    decision: UnmatchedDecision;
+  }[];
+}
