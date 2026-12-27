@@ -1,6 +1,19 @@
 import { preferredMidi } from './mapParser';
 import type { CanonicalNote, DrumMap, RemapPlan, TrackDocument, UnmatchedGroup } from './types';
 
+export function detectBestSourceMap(pitches: readonly number[], maps: readonly DrumMap[], hint?: string) {
+  const distinct = new Set(pitches);
+  if (!distinct.size) return [];
+  return maps.map(map => {
+    const supported = new Set(map.entries.map(entry => entry.midi));
+    let matched = 0;
+    for (const pitch of distinct) if (supported.has(pitch)) matched++;
+    return { map, matched, percent: Math.round(100 * matched / distinct.size), unused: supported.size - matched };
+  }).sort((a, b) => b.matched - a.matched
+    || Number(b.map.id === hint) - Number(a.map.id === hint)
+    || a.unused - b.unused);
+}
+
 export interface RawNote {
   id: string;
   clipId: string;

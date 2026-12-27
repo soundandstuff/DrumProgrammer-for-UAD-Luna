@@ -1,8 +1,8 @@
 # Drum Programmer for UAD LUNA
 
-Drum Programmer is a LUNA editor add-on by soundandstuff for writing drum MIDI
-and moving parts between drum libraries. The grid editor targets rock,
-post-rock, punk, hardcore, prog and metal.
+Drum Programmer is a LUNA add-on by soundandstuff for writing drum MIDI
+and moving parts between drum libraries. Open it in the editor or use a
+floating window alongside your session.
 
 ## Drum grid
 
@@ -30,8 +30,18 @@ each move before dragging again. Use LUNA undo to revert.
 
 ## Switching drum maps
 
+When you first open a track with MIDI notes, choose the library that created
+the part. The percentage shows how many distinct pitches each built-in or
+imported map covers. A recognized instrument helps break ties. Several maps
+can match every pitch, so check the suggestion before accepting it.
+
+**Set as Source** updates the articulation labels without writing MIDI.
+**Dismiss** keeps the current map. LUNA saves either choice per track.
+Previously configured tracks skip this step.
+
 Choose a drum map in the toolbar to remap all MIDI clips on the focused track.
-Changing the instrument on that track also selects its map if the plugin is
+Completing a switch also confirms the current source if you skipped the prompt.
+After confirmation, changing the instrument selects its map if the plugin is
 recognized. Opening a session or returning to a track recalls its saved map.
 
 When every hit has a match, the switch saves immediately. Otherwise the
@@ -55,6 +65,11 @@ available across sessions on this computer.
 
 ## Linked velocity lane
 
+**Note Vel** shows the selected hit’s velocity or the range across selected
+hits. It updates during selection and dragging. Stems and caps progress from
+blue and teal through green, gold and orange to red at 127. White outlines
+mark selected caps.
+
 Drag a stem up or down to change a hit’s velocity from 1 to 127. Drag a
 selected stem to shift the whole selection, including hits outside the view.
 Each hit stops at its own limit. For hits on the same beat, grab the cap of
@@ -75,9 +90,13 @@ that exact group without editing any notes.
   far they move. Swing delays alternate grid points. These controls work
   independently of the grid’s **Snap** setting.
 - **Humanize** varies timing in thousandths of a beat and velocity in whole
-  steps. **Re-roll seed** changes the pattern while keeping both amounts.
+  steps. **Humanize Vel** is the maximum variation in either direction.
+  At ±0, humanize leaves velocity unchanged. **Re-roll seed** changes the
+  pattern while keeping both amounts.
 
-Sliders save on release. Wait for each edit to finish before starting another.
+Transform sliders save once on release. Zoom updates as you drag. Releasing
+outside a slider ends the drag, and arrow keys allow repeated adjustments.
+Cancelling a drag or switching away from the window restores the starting value.
 Use LUNA undo to recall earlier settings. Each reset removes that effect for
 the current scope. With both effects at zero, hits return to their base
 timing and velocity, including manual edits. Where scopes overlap, the last
@@ -225,7 +244,7 @@ canonical values.
 ## Track editing
 
 After `await adapter.start()`, use `adapter.engine` for the focused track.
-Await each command before issuing another. A command renders from canonical
+Await each command before issuing another. A MIDI edit renders from canonical
 values, writes MIDI and session storage, then publishes the document to
 subscribers. Track-wide edits include all playlists on the track. Undo and
 redo restore the stored document alongside the MIDI. An unrecognized instrument
@@ -256,7 +275,10 @@ The `drum-programmer` storage context keeps the map, canonical notes, settings
 and decisions per track. The adapter matches replacement rows by clip, channel,
 pitch, timing and velocity because LUNA assigns new row IDs.
 
-The picker and recognized instrument changes use `requestMapSwitch(map)`.
+Use `setInitialSourceMap(mapId, catalog)` to identify a source without
+repitching notes. The catalog is optional for built-in maps.
+The picker calls `requestMapSwitch(map)`. After source confirmation,
+recognized instrument changes use the same command.
 For unresolved groups, TrackEngine exposes `pendingPlan` and `pendingMap`.
 Pass choices to `applyUnmatchedDecisions` or call `preview()` to cancel.
 MapStore keeps custom maps in the global `drum-programmer-maps` context.
@@ -276,3 +298,4 @@ mute undo step. Incomplete notes cannot be rewritten.
 | 5 | Drum grid, instrument labels, audition, two levels of unused-note hiding and snapped or free moves for single notes and groups |
 | 6 | Linked velocity lane below the grid and transform controls for tracks, clips and selections |
 | 8 | Map picker, local imports, automatic switching and inline unmatched articulation decisions |
+| 10 | Source library confirmation, slider release fixes, live velocity values, colored stems and floating window support |

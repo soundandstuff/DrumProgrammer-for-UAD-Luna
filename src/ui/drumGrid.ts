@@ -1,3 +1,5 @@
+import { bindSlider } from './slider';
+import { detectBestSourceMap } from '../domain/remapper';
 import { BUILT_IN_MAPS } from '../domain/builtInMaps';
 import type { MapStore } from '../luna/mapStore';
 import { mountRemapPanel } from './remapPanel';
@@ -47,6 +49,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   let gesture: Gesture | undefined;
   let owner: Owner | 'pending' | undefined;
   let held: { pointer: number; pitch: number } | undefined;
+  let refreshPending = false;
   let frame = 0;
   let end = 0;
 
@@ -59,6 +62,25 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const picker = tools.querySelector('select')!;
   const file = tools.querySelector('input')!;
   let maps = BUILT_IN_MAPS;
+  const source = document.querySelector<HTMLFieldSetElement>('#source')!;
+  const library = source.querySelector('select')!;
+  let choice: string | undefined;
+  let pitches: number[] = [];
+  library.addEventListener('change', () => { choice = library.value; }, options);
+  source.querySelector('#confirm')!.addEventListener('click', () =>
+    lock.commit(() => engine.setInitialSourceMap(library.value, maps)), options);
+  source.querySelector('#dismiss')!.addEventListener('click', () =>
+    lock.commit(() => engine.setInitialSourceMap(engine.activeMapId)), options);
+
+  function updateSource() {
+    source.hidden = !trackId || engine.sourceMapConfirmed || !pitches.length;
+    if (source.hidden) return;
+    const ranked = detectBestSourceMap(pitches, maps, adapter.sourceHint);
+    library.replaceChildren(...ranked.map(({ map, percent }) =>
+      new Option(map.name + ' (' + percent + '% matched)', map.id)));
+    if (choice) library.value = choice;
+  }
+
   function updatePicker() {
     const active = trackId && engine.activeMap;
     const available = active && !maps.some(m => m.id === active.id) ? [...maps, active] : maps;
@@ -77,6 +99,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       if (options.signal.aborted) return;
       maps = [...BUILT_IN_MAPS, ...custom];
       updatePicker();
+      updateSource();
       if (upload) status.textContent = 'Imported ' + custom.at(-1)!.name;
     } catch (error) {
       report((upload ? 'Map import failed' : 'Cannot load drum maps') + ' — ' + error);
@@ -100,7 +123,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function updateLock() {
     transforms.bar.disabled = engine.saving || (!!owner && owner !== 'slider');
-    picker.disabled = remap.panel.disabled = blocking();
+    source.disabled = picker.disabled = remap.panel.disabled = blocking();
   }
 
   const lock: EditLock = {
@@ -116,6 +139,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return true;
     },
     end() {
+      if (refreshPending) {
+        refreshPending = false;
+        queueMicrotask(() => { if (!options.signal.aborted) refresh(); });
+      }
       owner = undefined;
       updateLock();
     },
@@ -146,6 +173,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     updates => adapter.engine.setVelocities(updates), options.signal);
 
   function updateBar() {
+    velocityLane.readout();
     transforms.update({
       trackId, selected, clips: trackId ? adapter.clipOffsets : new Map(),
       selectedClips: new Set(hits.filter(hit => selected.has(hit.id)).map(hit => hit.clipId)),
@@ -230,6 +258,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     held = undefined;
   }
 
+  const cancelZoom = bindSlider(zoom, options.signal);
+
   function cancel() {
     release();
     velocityLane.cancel();
@@ -253,8 +283,14 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function refresh() {
+    if (owner === 'slider' && trackId === adapter.trackId) {
+      refreshPending = true;
+      return;
+    }
+    refreshPending = false;
     cancel();
     if (trackId !== adapter.trackId) {
+      choice = undefined;
       selected.clear();
       main.scrollTo(0, 0);
       status.textContent = '';
@@ -267,6 +303,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     updateLock();
     track.title = track.textContent;
     const notes = trackId ? adapter.engine.getRenderedNotes() : [];
+    pitches = engine.sourceMapConfirmed ? [] : notes.map(n => n.pitch);
+    updateSource();
     const rows = trackId ? visibleRows(map, notes, input('unmapped').checked, input('unused').checked) : [];
     const indices = new Map(rows.map(({ pitch }, i) => [pitch, i]));
     updateLabels(trackId, rows);
@@ -333,6 +371,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     }
     if (!event.shiftKey && (!anchor || !selected.has(anchor.id))) selected.clear();
     if (anchor) selected.add(anchor.id);
+    velocityLane.readout();
     let earliest = Infinity;
     for (const hit of hits) if (selected.has(hit.id)) earliest = Math.min(earliest, hit.start);
     canvas.setPointerCapture(event.pointerId);
@@ -356,6 +395,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
         if (before.has(hit.id) || box.contains(center(hit))) selected.add(hit.id);
         else selected.delete(hit.id);
       }
+      velocityLane.readout();
     }
     redraw();
   }
@@ -383,6 +423,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
   window.addEventListener('resize', resize, options);
   window.addEventListener('blur', cancel, options);
+  document.addEventListener('visibilitychange', cancelZoom, options);
   document.addEventListener('visibilitychange', cancel, options);
   main.addEventListener('scroll', redraw, options);
   zoom.addEventListener('input', resize, options);
@@ -395,6 +436,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   refresh();
   void catalog();
   return () => {
+    source.hidden = true;
     tools.remove();
     controller.abort();
     unsubscribe();

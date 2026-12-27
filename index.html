@@ -26,6 +26,12 @@
     </select>
     <label>Zoom<input id="zoom" type="range" min="16" max="384" value="96"></label>
   </header>
+  <fieldset id="source" hidden>
+    <label for="library">Which drum library was this MIDI created with?</label>
+    <select id="library"></select>
+    <button id="confirm">Set as Source</button>
+    <button id="dismiss" title="Keep the current map">Dismiss</button>
+  </fieldset>
   <div role="status">Connecting to LUNA…</div>
   <main>
     <div id="extent"></div>

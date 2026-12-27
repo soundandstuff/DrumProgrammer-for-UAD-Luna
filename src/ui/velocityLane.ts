@@ -1,4 +1,4 @@
-import { shiftedVelocity, stemTop, velocityDelta, type Velocity } from './velocityMath';
+import { selectedVelocity, velocityColor, shiftedVelocity, stemTop, velocityDelta, type Velocity } from './velocityMath';
 import type { EditLock } from './drumGrid';
 
 type Stem = Velocity & { x: number; active: boolean };
@@ -7,12 +7,20 @@ export function mountVelocityLane(main: HTMLElement, lock: EditLock,
                                   selected: () => Velocity[], save: (updates: Velocity[]) => Promise<void>, signal: AbortSignal) {
   const lane = document.createElement('div');
   lane.id = 'velocity';
-  lane.innerHTML = '<span>Velocity</span><canvas aria-label="Note velocities"></canvas>';
+  lane.innerHTML = '<span>Velocity<br><output aria-live="off"></output></span><canvas aria-label="Note velocities"></canvas>';
   main.after(lane);
   const canvas = lane.querySelector('canvas')!;
   const ctx = canvas.getContext('2d')!;
   let stems: Stem[] = [];
   let drag: { pointer: number; origin: number; targets: Map<string, number>; delta: number } | undefined;
+
+  const output = lane.querySelector('output')!;
+  function readout() {
+    const preview = drag;
+    const values = preview ? Array.from(preview.targets.values(), v => shiftedVelocity(v, preview.delta))
+      : selected().map(hit => hit.velocity);
+    output.textContent = selectedVelocity(values);
+  }
 
   function paint() {
     const height = canvas.clientHeight, scale = window.devicePixelRatio;
@@ -21,7 +29,11 @@ export function mountVelocityLane(main: HTMLElement, lock: EditLock,
       const value = drag?.targets.has(id) ? shiftedVelocity(velocity, drag.delta) : velocity;
       const left = Math.round(x * scale), top = Math.round(stemTop(value, height) * scale);
       const unit = Math.max(1, Math.round(scale));
-      ctx.fillStyle = active ? '#FFBB00' : '#BAC3CA';
+      if (active) {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(left - unit * 5, top - unit, unit * 10, unit * 5);
+      }
+      ctx.fillStyle = velocityColor(value);
       ctx.fillRect(left - unit, top, unit * 2, canvas.height - top);
       ctx.fillRect(left - unit * 3, top, unit * 6, unit * 3);
     }
@@ -54,20 +66,28 @@ export function mountVelocityLane(main: HTMLElement, lock: EditLock,
     canvas.setPointerCapture(event.pointerId);
     const targets = new Map((anchor.active ? selected() : [anchor]).map(note => [note.id, note.velocity]));
     drag = { pointer: event.pointerId, origin: event.clientY, targets, delta: 0 };
+    readout();
   }, { signal });
 
-  function cancel() {
+  function finish() {
     if (!drag) return;
     const { pointer } = drag;
     drag = undefined;
     if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
     lock.end();
+  }
+
+  function cancel() {
+    if (!drag) return;
+    finish();
+    readout();
     paint();
   }
 
   canvas.addEventListener('pointermove', event => {
     if (drag?.pointer !== event.pointerId) return;
     drag.delta = velocityDelta(drag.origin - event.clientY, canvas.clientHeight);
+    readout();
     paint();
   }, { signal });
   canvas.addEventListener('pointerup', event => {
@@ -76,13 +96,17 @@ export function mountVelocityLane(main: HTMLElement, lock: EditLock,
     const { targets } = drag;
     const updates = Array.from(targets, ([id, value]) => ({ id, velocity: shiftedVelocity(value, delta) }));
     const changed = updates.some(update => targets.get(update.id) !== update.velocity);
-    cancel();
-    if (changed) lock.commit(() => save(updates));
+    if (!changed) return cancel();
+    drag.delta = delta;
+    readout();
+    paint();
+    finish();
+    void lock.commit(() => save(updates)).then(readout);
   }, { signal });
   for (const type of ['pointercancel', 'lostpointercapture'] as const) {
     canvas.addEventListener(type, event => {
       if (drag?.pointer === event.pointerId) cancel();
     }, { signal });
   }
-  return { draw, cancel, dispose: () => lane.remove() };
+  return { draw, readout, cancel, dispose: () => lane.remove() };
 }

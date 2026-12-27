@@ -65,6 +65,8 @@ it('restores canonical timing, IDs and velocities after reopening transformed MI
 
 it('defers a matching instrument switch during a save and commits it once', async () => {
   const { engine, mock, track, midi } = await setup([42]);
+  await engine.setInitialSourceMap('gm');
+  mock.transactions.length = 0;
   const save = engine.setVelocities([{ id: engine.document.notes[0].id, velocity: 95 }]);
   mock.setValue(track.effects.byId('instrument')!.path, 'plugin_name', 'ML Drums');
   await save;
@@ -74,10 +76,14 @@ it('defers a matching instrument switch during a save and commits it once', asyn
 });
 
 it('restores the source map on first-switch undo without following the still-loaded plugin', async () => {
-  const { engine, mock, session, track, midi } = await setup([42]);
+  const { adapter, engine, mock, session, track, midi } = await setup([42]);
   const original = mock.value(midi.path, 'row_data');
   mock.setValue(track.effects.byId('instrument')!.path, 'plugin_name', 'ML Drums');
-  await vi.waitFor(() => expect(engine.activeMapId).toBe('ml-drums'));
+  await vi.waitFor(() => expect(adapter.sourceHint).toBe('ml-drums'));
+  expect(engine.activeMapId).toBe('gm');
+  expect(mock.transactions).toEqual([]);
+  await engine.requestMapSwitch(getBuiltInMap('ml-drums')!);
+  expect(engine.sourceMapConfirmed).toBe(true);
   mock.setValue(midi.path, 'row_data', original);
   await session.storage.context('drum-programmer').remove('kit', 'state');
   mock.setValue(session.path, 'undo_uid', 'previous');
@@ -87,8 +93,24 @@ it('restores the source map on first-switch undo without following the still-loa
   expect(mock.transactions).toEqual(['begin', 'commit']);
 });
 
+it('restores the unconfirmed source map when undoing the initial source choice', async () => {
+  const { engine, mock, session, midi } = await setup([42]);
+  const original = mock.value(midi.path, 'row_data');
+  expect(engine.activeMapId).toBe('gm');
+  await engine.setInitialSourceMap('ml-drums');
+  expect(engine.activeMapId).toBe('ml-drums');
+  mock.setValue(midi.path, 'row_data', original);
+  await session.storage.context('drum-programmer').remove('kit', 'state');
+  mock.setValue(session.path, 'undo_uid', 'previous');
+  await vi.waitFor(() => expect(engine.activeMapId).toBe('gm'));
+  expect(engine.sourceMapConfirmed).toBe(false);
+  expect(engine.document.notes[0].articulationId).toBe('hi-hat closed');
+});
+
 it('previews instrument changes and waits for all choices before one remap transaction', async () => {
   const { engine, mock, client, track, midi } = await setup();
+  await engine.setInitialSourceMap('gm');
+  mock.transactions.length = 0;
   mock.setValue(track.effects.byId('instrument')!.path, 'plugin_name', 'ML Drums');
   await mock.settled();
   await client.settled();
