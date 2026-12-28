@@ -32,6 +32,52 @@ async function setup(pitches = [42, 120], incomplete = false) {
   return { adapter, engine: adapter.engine, mock, client, session, track, midi: clip.midi };
 }
 
+it('follows native marker membership and property edits in session beats', async () => {
+  const { adapter, session } = await setup();
+  const changed = vi.fn();
+  const stop = adapter.onMarkersChange(changed);
+  expect(adapter.sessionMarkers).toEqual([]);
+  await session.addMarker(2 * Luna.TICKS_PER_BEAT, 'Intro', { color: 0xff00ab12 });
+  await session.client.settled();
+  const marker = session.markers.sorted[0];
+  expect(changed).toHaveBeenCalled();
+  expect(adapter.sessionMarkers).toEqual([{ id: marker.rowid.value, name: 'Intro', beat: 2, color: '#00AB12' }]);
+  changed.mockClear();
+  await marker.rename('Verse');
+  await marker.moveTo(Luna.TICKS_PER_BEAT / 2);
+  expect(changed).toHaveBeenCalled();
+  expect(adapter.sessionMarkers[0]).toMatchObject({ name: 'Verse', beat: 0.5 });
+  stop();
+  changed.mockClear();
+  await marker.delete();
+  expect(changed).not.toHaveBeenCalled();
+});
+
+it('queues drum marker edits as session JSON independently of native markers', async () => {
+  const { adapter, session } = await setup();
+  await session.addMarker(0, 'Intro');
+  const native = adapter.sessionMarkers;
+  const field = session.storage.context('drum-programmer').value<string>('drum-markers', 'v1');
+  const changed = vi.fn();
+  const stop = adapter.onMarkersChange(changed);
+  const [later, first] = await Promise.all([adapter.addDrumMarker(3.125), adapter.addDrumMarker(-2, 'Intro')]);
+  expect(later.name).toBe('Marker 1');
+  expect(first.beat).toBe(0);
+  expect(field.value).toBe(JSON.stringify([first, later]));
+  expect(changed).toHaveBeenCalled();
+  stop();
+  changed.mockClear();
+  await adapter.renameDrumMarker(later.id, ' Fill ');
+  await adapter.renameDrumMarker(later.id, ' ');
+  await adapter.deleteDrumMarker(first.id);
+  expect(adapter.drumMarkers).toEqual([{ ...later, name: 'Fill' }]);
+  expect(field.value).toBe(JSON.stringify(adapter.drumMarkers));
+  expect(changed).not.toHaveBeenCalled();
+  expect(adapter.sessionMarkers).toEqual(native);
+  await field.set('invalid');
+  expect(adapter.drumMarkers).toEqual([]);
+});
+
 it('writes valid loop ranges in ticks and toggles looping independently', async () => {
   const { adapter, session } = await setup();
   const setLoop = vi.spyOn(session.transport, 'setLoop');

@@ -6,6 +6,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Session Markers** shows live LUNA markers. **Drum Markers** lets you
+  add, rename and delete editor-only markers saved with the session.
+  Toggle each lane independently and click any marker to seek.
 - **Follow** keeps the session playhead in view during navigation and playback.
   It defaults to on and remembers your choice locally.
 - **Cmd+A** or **Ctrl+A** selects all hits on visible drum rows.
@@ -15,7 +18,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Press **T** or **Z** to zoom in or out, or hold **Option (Alt)** and
   scroll over the grid or velocity lane to zoom at the pointer.
 - Click or drag the lower ruler ticks to seek. The session playhead spans
-  the ruler, drum grid and velocity lane.
+  the ruler, marker lanes, drum grid and velocity lane.
 - The ruler and grid show LUNA’s loop range even when looping is off.
 - **Play From Stop** stays in sync with LUNA’s **Play From Stop Location** preference.
 - Drag **Quantize Strength**, **Swing** or **Humanize Timing** to preview

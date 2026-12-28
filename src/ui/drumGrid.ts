@@ -1,3 +1,4 @@
+import { mountMarkerLanes } from './markerLanes';
 import { mountRuler } from './ruler';
 import { bindSlider } from './slider';
 import { detectBestSourceMap } from '../domain/remapper';
@@ -258,6 +259,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   const ruler = mountRuler(main, canvas, velocityLane.lane, adapter, beat, pixel, getSnap, draw,
     report, options.signal);
+  const markers = mountMarkerLanes(main, canvas, adapter, beat, pixel, getSnap, resize, report, options.signal);
   let sessionLoop = adapter.loopRange;
   let preference = adapter.playFromStopLocation;
   let lastPlayheadBeats = adapter.playheadBeats;
@@ -311,6 +313,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const beats = adapter.gridLines(start, stop, 'beat'), bars = adapter.gridLines(start, stop, 'bar');
     const loop = ruler.loopPreview ?? sessionLoop;
     ruler.draw(width, beats, bars, loop);
+    markers.draw(width);
     function vertical(ticks: number[], color: string) {
       ctx.fillStyle = color;
       for (const tick of ticks) ctx.fillRect(left + pixel(tick), top, 1, height);
@@ -377,7 +380,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   let scrollBeforeZoom = 0;
 
   function updateExtent(minWidth = 0) {
-    const lastBeat = Math.max(end, adapter.playheadBeats,
+    const lastBeat = Math.max(end, markers.end, adapter.playheadBeats,
       sessionLoop.stopBeats > sessionLoop.startBeats ? sessionLoop.stopBeats : 0);
     const labelWidth = labels.offsetWidth;
     const visibleEnd = main.scrollLeft + (main.clientWidth - labelWidth);
@@ -441,7 +444,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const cursor = Math.max(0, event.clientX - canvas.getBoundingClientRect().left);
     setZoom(zoom * Math.exp(-event.deltaY * unit * 0.002), cursor);
   }
-  for (const area of [main, ruler.row, velocityLane.lane]) {
+  for (const area of [main, ruler.row, ...markers.rows, velocityLane.lane]) {
     area.addEventListener('wheel', wheel, { ...options, passive: false });
   }
 

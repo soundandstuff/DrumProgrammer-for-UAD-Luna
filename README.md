@@ -16,10 +16,23 @@ Press **T** to zoom in or **Z** to zoom out around the center beat.
 Hold **Option (Alt)** and scroll over the grid or velocity lane to zoom
 around the beat under the pointer.
 
-The playhead follows LUNA across the bar ruler, grid and velocity lane.
+The playhead follows LUNA across the ruler, marker lanes, grid and velocity lane.
 **Follow** scrolls the view as you navigate or play. It starts on and the
 editor remembers your choice locally. Click or drag the lower ruler ticks
 away from loop edges to move the playhead.
+
+**Session Markers** shows LUNA’s markers and updates as you edit them in
+LUNA. **Drum Markers** shows a separate set saved with the session and
+shared across tracks in this editor. The session lane starts visible and
+the drum lane starts hidden. The editor remembers each choice locally.
+
+- Click a marker in either lane to move the playhead.
+- In the drum lane, click **+** to add a marker at the playhead or
+  double-click empty space to place one there. **Snap** applies to both.
+- Double-click a drum marker to rename it. Press **Enter** or click away
+  to save, or press **Escape** to cancel.
+- Hover over a drum marker and click **×** to delete it. You can also
+  **Option-click (Alt-click)** or right-click it.
 
 Drag the top strip of the ruler or **Shift-drag** anywhere on the ruler
 to set a loop and enable looping. Drag either edge to resize the range.
@@ -357,3 +370,4 @@ mute undo step. Incomplete notes cannot be rewritten.
 | 11 | Session save fixes, group velocity editing, synchronized zoom, custom sliders and optional velocity colors |
 | 13 | Live diamond colors, bipolar velocity humanization, compact clip picker and track scope shortcut |
 | 15 | Keyboard and pointer zoom, interactive bar ruler, session loop display and Play From Stop sync |
+| 17 | Live session markers and editable drum markers in independent lanes |
