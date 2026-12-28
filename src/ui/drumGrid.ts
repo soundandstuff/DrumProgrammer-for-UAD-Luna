@@ -221,6 +221,18 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       }
     },
   };
+  function midiContext() {
+    const offsets = adapter.clipOffsets;
+    const notes = engine.getRenderedNotes().filter(note => !note.muted).map(note => ({
+      ...note, startBeats: note.startBeats + (offsets.get(note.clipId) ?? 0),
+    }));
+    return {
+      notes, selected, clips: new Set(adapter.selectedClipIds),
+      trackName: adapter.trackName || 'Drums', bpm: adapter.bpm, timeSignature: adapter.timeSignature,
+      barStartBeats: (beats: number) => adapter.barStartBeats(beats),
+    };
+  }
+
   const mapActions = mountMapActions(file, () => engine.activeMap, availableMaps, name =>
     lock.commit(async () => {
       const target = adapter.trackId;
@@ -230,7 +242,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       updatePicker();
       updateSource();
       if (target === adapter.trackId) await engine.adoptMapCopy(created);
-    }), options.signal);
+    }), midiContext, report, options.signal);
   const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal);
   function clearPreview() {
     previewBeats = undefined;

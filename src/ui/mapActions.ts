@@ -1,12 +1,26 @@
 import { serializeDrumMapBundle, serializeDrumMapCsv, serializeDrumMapJson } from '../domain/mapParser';
+import { buildMidiExportFilename, buildMidiFile, type MidiExportOptions } from '../domain/midiExport';
+import { populateMapPicker } from './mapPicker';
 import type { DrumMap } from '../domain/types';
 import { mountPopover } from './popover';
 
-function download(name: string, text: string) {
+type MidiContext = Omit<MidiExportOptions, 'sourceMap' | 'targetMap' | 'startAtBar1'> & {
+  selected: ReadonlySet<string>;
+  clips: ReadonlySet<string>;
+};
+
+function scopedNotes({ notes, selected, clips }: MidiContext) {
+  return {
+    track: notes,
+    clips: notes.filter(note => clips.has(note.clipId)),
+    selection: notes.filter(note => selected.has(note.id)),
+  };
+}
+
+function download(name: string, data: BlobPart, type = name.endsWith('.csv') ? 'text/csv' : 'application/json') {
   const link = document.createElement('a');
   link.download = name;
-  const type = name.endsWith('.csv') ? 'text/csv' : 'application/json';
-  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.href = URL.createObjectURL(new Blob([data], { type }));
   document.body.append(link);
   link.click();
   link.remove();
@@ -14,7 +28,8 @@ function download(name: string, text: string) {
 }
 
 export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, all: () => readonly DrumMap[],
-                                create: (name: string) => Promise<void>, signal: AbortSignal) {
+                                create: (name: string) => Promise<void>, midiContext: () => MidiContext,
+                                report: (message: string) => void, signal: AbortSignal) {
   const root = document.getElementById('map-actions')!;
   root.innerHTML = `<button aria-label="Drum map actions" title="Drum map actions">⋯</button>
     <div class="popover" hidden>
@@ -27,12 +42,29 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
       <button>Export Current Map (JSON)</button>
       <button>Export Current Map (CSV)</button>
       <button>Export All Maps (JSON)</button>
+      <button>Export MIDI (.mid)…</button>
+      <div class="midi-export" hidden>
+        <label>Target Library<select></select></label>
+        <label>Scope<select></select></label>
+        <label><input type="checkbox" checked>Start at Bar 1</label>
+        <div class="actions"><button>Export .mid</button><button>Cancel</button></div>
+      </div>
     </div>`;
   const name = root.querySelector('input')!;
   const editor = name.parentElement!;
-  const { panel, close } = mountPopover(root, signal, () => { editor.hidden = true; });
-  const [duplicate, save, cancel, upload, json, csv, bundle] = panel.querySelectorAll('button');
+  const midi = root.querySelector<HTMLElement>('.midi-export')!;
+  const [target, scope] = midi.querySelectorAll('select');
+  const start = midi.querySelector('input')!;
+  const { panel, close } = mountPopover(root, signal, () => {
+    target.blur();
+    scope.blur();
+    editor.hidden = midi.hidden = true;
+  });
+  target.onchange = () => target.blur();
+  scope.onchange = () => scope.blur();
+  const [duplicate, save, cancel, upload, json, csv, bundle, toggleMidi, exportMidi, cancelMidi] = panel.querySelectorAll('button');
   duplicate.onclick = () => {
+    midi.hidden = true;
     editor.hidden = false;
     name.value = current().name + ' Copy';
     name.focus();
@@ -60,8 +92,60 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
   json.onclick = () => exportCurrent('json');
   csv.onclick = () => exportCurrent('csv');
   bundle.onclick = () => { close(); download('drum-programmer-maps.json', serializeDrumMapBundle(all())); };
+  toggleMidi.onclick = () => {
+    editor.hidden = true;
+    midi.hidden = !midi.hidden;
+    if (midi.hidden) return;
+    populateMapPicker(target, all());
+    target.prepend(new Option(`Current / Original (${current().name})`, ''));
+    target.value = '';
+    scope.replaceChildren();
+    syncScope();
+    start.checked = true;
+  };
+  // Keeps counts and enabled states current while the panel is open; keeps a still-valid scope choice.
+  function syncScope() {
+    const { track, clips, selection } = scopedNotes(midiContext());
+    const previous = scope.value;
+    scope.replaceChildren(
+      new Option(`Track (${track.length} notes)`, 'track'),
+      new Option(`Selected Clips (${clips.length} notes)`, 'clips'),
+      new Option(`Selected Notes (${selection.length} notes)`, 'selection'),
+    );
+    scope.options[1].disabled = !clips.length;
+    scope.options[2].disabled = !selection.length;
+    const kept = [...scope.options].find(option => option.value === previous && !option.disabled);
+    scope.value = kept?.value ?? (selection.length ? 'selection' : clips.length ? 'clips' : 'track');
+    exportMidi.disabled = !track.length;
+  }
+  scope.addEventListener('pointerdown', () => { if (!midi.hidden) syncScope(); }, { signal });
+  scope.addEventListener('focus', () => { if (!midi.hidden) syncScope(); }, { signal });
+  cancelMidi.onclick = close;
+  exportMidi.onclick = () => {
+    try {
+      const context = midiContext();
+      const scopes = scopedNotes(context);
+      const notes = scopes[scope.value as keyof typeof scopes];
+      if (!notes.length) return report('No unmuted notes to export');
+      const targetMap = all().find(map => map.id === target.value);
+      const { bytes, exportedCount, targetName, unmatchedCount } = buildMidiFile({
+        ...context, notes, sourceMap: current(), targetMap, startAtBar1: start.checked,
+      });
+      const filename = buildMidiExportFilename(context.trackName, targetName);
+      download(filename, new Uint8Array(bytes), 'audio/midi');
+      close();
+      const detail = unmatchedCount ? ` (${unmatchedCount} unmatched kept)` : '';
+      report(`Exported ${exportedCount} notes to ${filename}${detail}`);
+    } catch (error) {
+      report('MIDI export failed — ' + error);
+    }
+  };
+
   return (blocked: boolean, trackChanged = false) => {
     if (trackChanged) close();
+    if (blocked) midi.hidden = true;
+    else if (!midi.hidden) syncScope();
+    toggleMidi.disabled = blocked;
     duplicate.disabled = save.disabled = json.disabled = csv.disabled = blocked;
   };
 }

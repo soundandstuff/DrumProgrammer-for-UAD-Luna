@@ -2,31 +2,34 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-28
 
 ### Added
 
-- **Versions** brings switching, renaming, star ratings and notes into one
+- **Export MIDI (.mid)** (PR #24) downloads a Standard MIDI File with current
+  pitches or remapped for a target drum library. Export a track, selected
+  clips or selected notes, optionally starting at bar 1. Scope counts stay
+  current while the export panel is open.
+- **Versions** (PR #23) brings switching, renaming, star ratings and notes into one
   dropdown for the focused track.
 - **Drum map actions** can duplicate the current map, export JSON or CSV,
   and export or import a collection of maps as JSON.
 - **Settings** groups Velocity Colors, Follow Playhead, Play From Stop
   and both marker lane toggles. Loop stays on the ruler.
-
 - **Drum Map Catalog** (PR #21) expands the built-in selection to 100 maps
   grouped by vendor. The source picker shows the five best matches first.
-- **Import Map** reads MIDI assignments from ML Drums `.mpreset` and `.xml` files.
+- **Import Map** (PR #22) reads MIDI assignments from ML Drums `.mpreset` and `.xml` files.
 - **Unmatched articulations** shows Yamaha note names for unmapped pitches
   and lets you audition each row before choosing a redirect.
 - Click empty space in either marker lane to move the playhead.
 
 ### Fixed
 
-- Velocity edits and remaps now wait for delayed MIDI updates from LUNA
+- Live velocity edits and remaps (PR #22) now wait for delayed MIDI updates from LUNA
   before reporting a failed edit.
 - Remaps accept shortened notes, channel changes and merged simultaneous
   hits while still detecting missing hits at distinct positions.
-- The mini velocity fader keeps tracking outside the grid on macOS and
+- The mini velocity fader keeps tracking outside the grid in macOS WKWebView and
   updates note colors immediately, even with **Velocity Colors** off.
 - Closing a dropdown restores the spacebar playback shortcut.
 - Audition notes stop when you release the pointer outside the speaker button.
