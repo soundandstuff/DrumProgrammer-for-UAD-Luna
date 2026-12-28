@@ -14,7 +14,7 @@ export interface Document extends TrackDocument {
 
 type Decisions = Document['decisions'];
 type Input = RawNote & { muted: boolean };
-type Commit = (label: string, doc: Document, notes: ClipNote[] | null) => Promise<void>;
+type Commit = (label: string, doc: Document, notes: ClipNote[] | null) => Promise<Document | void>;
 export type ClipNote = ReturnType<typeof render>[number];
 
 function normalizeScope(scope: TransformScope): TransformScope {
@@ -146,8 +146,8 @@ export class TrackEngine {
     this.busy = true;
     try {
       if (patch.map) this.notify();
-      await this.commit?.(label, next, rendered);
-      this.doc = next;
+      const reconciled = await this.commit?.(label, next, rendered);
+      this.doc = reconciled ?? next;
       if (patch.map) this.pending = undefined;
     } finally {
       this.busy = false;

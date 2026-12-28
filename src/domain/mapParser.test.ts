@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { parseDrumMapCsv, parseDrumMapJson, preferredMidi } from './mapParser';
+import { midiToYamahaNote, parseMlDrumsMpreset, parseDrumMapCsv, parseDrumMapJson, preferredMidi } from './mapParser';
 
 const info = { id: 'test', name: 'Test Kit' };
 const header = 'Name,Note,Midi Value';
@@ -69,4 +69,34 @@ it.each([
   [JSON.stringify({ ...info, entries: [{ name: 'Tap', midi: 60, note: 'H3' }] }), /entries\[0\]\.note/],
 ] as const)('reports the JSON field for %s', (input, message) => {
   expect(() => parseDrumMapJson(input)).toThrow(message);
+});
+
+it('imports ML Drums keys in file order and pairs alternatives even before the primary key', () => {
+  const map = parseMlDrumsMpreset(`<?xml version="1.0"?>
+    <root presetName="Rock &amp; Roll &#35;1">
+      <PARAM value="66" id="midikey___0HihatTip2Key"/>
+      <PARAM id="midikey___0HihatTip1Key" value="42.0"/>
+      <PARAM id="midikey___0Kick1Key" value="36"/>
+      <PARAM id="midikey___0Snare1Key" value="36"/>
+      <PARAM id="midikey___0Ride1Key" value="-1"/>
+      <PARAM id="midikey___0Ride2Key" value="51"/>
+      <PARAM id="midikey___0HihatSemiOpen21Key" value="54"/>
+      <PARAM id="midikey___0Crash3Midi1Key" value="55"/>
+      <PARAM id="midikey___0ChinaRChoke1Key" value="56"/>
+      <PARAM id="midikey___0Splash11Key" value="128"/>
+    </root>`, info);
+  expect(map).toMatchObject({ name: 'Rock & Roll #1', vendor: 'ML Sound Lab', entries: [
+    { name: 'Hi-Hat Closed Tip Alternative', note: 'F#3', alternative: true },
+    { name: 'Hi-Hat Closed Tip', note: 'F#1' }, { name: 'Kick', note: 'C1' },
+    { name: 'Ride', alternative: false }, { name: 'Hi-Hat Semi-Open 2' },
+    { name: 'Crash 3' }, { name: 'China R Choke' },
+  ] });
+  expect(preferredMidi(map, map.entries[0].articulationId)).toBe(42);
+  expect(midiToYamahaNote(60)).toBe('C3');
+});
+
+it('rejects unrelated XML and presets without playable keys', () => {
+  expect(() => parseMlDrumsMpreset('<other/>', info)).toThrow('ML Drums');
+  expect(() => parseMlDrumsMpreset('<root><PARAM id="midikey___0Kick1Key" value="1.5"/></root>', info))
+    .toThrow('no valid midikey');
 });

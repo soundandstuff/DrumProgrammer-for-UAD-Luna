@@ -3,7 +3,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { LunaAdapter } from './lunaAdapter';
 
-async function setup(pitches = [42, 120], incomplete = false) {
+async function setup(pitches = [42, 120], incomplete = false, options?: { settleTimeoutMs?: number }) {
   vi.stubGlobal('Luna', Luna);
   const mock = new Luna.MockEngine({ holdBatchPushes: true });
   mock.addSession('s', { name: 'Demo', tracks: [] });
@@ -22,14 +22,14 @@ async function setup(pitches = [42, 120], incomplete = false) {
   await clip.midi.ready();
   if (incomplete) await clip.addMidi([{ tick: 2 * Luna.TICKS_PER_BEAT, status: 0x99, data1: 38, data2: 83 }]);
   await mock.settled();
-  const adapter = new LunaAdapter(session);
+  const adapter = new LunaAdapter(session, undefined, options);
   onTestFinished(async () => {
     adapter.dispose();
     await client.close();
     vi.unstubAllGlobals();
   });
   await adapter.start();
-  return { adapter, engine: adapter.engine, mock, client, session, track, midi: clip.midi };
+  return { adapter, engine: adapter.engine, mock, client, session, track, clip, midi: clip.midi };
 }
 
 it('follows native marker membership and property edits in session beats', async () => {
@@ -552,4 +552,71 @@ it('renders restored variant velocities exactly when clips were added or deleted
   await adapter.switchVariant(saved!.id);
   expect(velocities()).toEqual([100]);
   expect(rendered()).toEqual([100]);
+});
+
+it.each([
+  ['shortens overlapping hits', { lengthTicks: 12 }],
+  ['normalizes channel 10', { channel: 0 }],
+] as const)('closes the unmatched panel when LUNA %s', async (_, change) => {
+  const { engine, clip, midi } = await setup([120]);
+  const add = clip.addNotes.bind(clip);
+  vi.spyOn(clip, 'addNotes').mockImplementationOnce(notes => add(notes.map(n => ({ ...n, ...change }))));
+  const target = getBuiltInMap('ml-drums')!;
+  const [group] = await engine.requestMapSwitch(target);
+  await engine.applyUnmatchedDecisions([{
+    targetMapId: target.id, source: group.source, decision: { kind: 'redirect', midi: 66 },
+  }]);
+  expect(engine.pendingPlan).toBeUndefined();
+  const [hit] = midi.notes.items;
+  expect(hit).toMatchObject({ pitch: 66, velocity: 83, channel: 'channel' in change ? 0 : 9 });
+  expect(hit.stopTick! - hit.startTick).toBe('lengthTicks' in change ? 12 : 1000);
+});
+
+it('accepts a redirect coalesced with a simultaneous hit at the same pitch', async () => {
+  const { engine, clip, midi } = await setup([42, 120]);
+  const [, second] = engine.document.notes;
+  await engine.moveNotes([second.id], -1);
+  const add = clip.addNotes.bind(clip);
+  vi.spyOn(clip, 'addNotes').mockImplementationOnce(notes => {
+    expect(notes).toHaveLength(2);
+    expect(notes[0].tick).toBe(notes[1].tick);
+    return add(notes.slice(0, 1));
+  });
+  const target = getBuiltInMap('ml-drums')!;
+  const [group] = await engine.requestMapSwitch(target);
+  await engine.applyUnmatchedDecisions([{
+    targetMapId: target.id, source: group.source, decision: { kind: 'redirect', midi: 66 },
+  }]);
+  expect(engine.pendingPlan).toBeUndefined();
+  expect(midi.notes.items).toMatchObject([{ pitch: 66 }]);
+});
+
+it('keeps only live hits in the document after a move merges two notes', async () => {
+  const { engine, clip, midi } = await setup([42, 42], true);
+  const [first, second, incomplete] = engine.document.notes;
+  vi.spyOn(clip, 'addNotes').mockResolvedValueOnce(undefined);
+  await engine.moveNotes([second.id], -1);
+  expect(midi.notes.items).toMatchObject([{ pitch: 42 }, { pitch: 38 }]);
+  expect(engine.document.notes).toMatchObject([{ id: first.id }, { id: incomplete.id, durationBeats: 0 }]);
+});
+
+it('accepts a velocity edit when the first post-commit refresh still shows the old velocity', async () => {
+  const { engine, midi } = await setup([42]);
+  const before = midi.notes.items.map(note => ({ ...note }));
+  const calls = vi.spyOn(midi, 'refresh').mockImplementationOnce(async () => {
+    vi.spyOn(midi.notes, 'items', 'get').mockReturnValueOnce(before);
+  });
+  await engine.setVelocities([{ id: engine.document.notes[0].id, velocity: 96 }]);
+  expect(calls).toHaveBeenCalledTimes(2);
+  expect(midi.notes.items[0].velocity).toBe(96);
+});
+
+it('rolls back a silently dropped replacement at a distinct tick', async () => {
+  const { engine, clip, midi } = await setup([42, 42], false, { settleTimeoutMs: 20 });
+  const saved = engine.document;
+  const ticks = midi.notes.items.map(n => n.startTick);
+  vi.spyOn(clip, 'addNotes').mockResolvedValueOnce(undefined);
+  await expect(engine.moveNotes([saved.notes[0].id], 0.25)).rejects.toThrow('LUNA did not apply the MIDI edit');
+  expect(engine.document).toEqual(saved);
+  expect(midi.notes.items.map(n => n.startTick)).toEqual(ticks);
 });

@@ -109,3 +109,57 @@ export function preferredMidi(map: DrumMap, id: ArticulationId): number | undefi
   const matches = map.entries.filter(entry => entry.articulationId === id);
   return (matches.find(entry => !entry.alternative) ?? matches[0])?.midi;
 }
+
+const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+export function midiToYamahaNote(midi: number): string {
+  return noteNames[midi % 12] + (Math.floor(midi / 12) - 2);
+}
+
+function mlDrumsName(key: string): string {
+  return key.replace(/^Crash3Midi/, 'Crash3')
+    .replace(/([a-z])([A-Z]|\d+)/g, '$1 $2')
+    .replace(/(\d|[LR])(?=[A-Z])/g, '$1 ')
+    .replace(/^Hihat (Tip|Edge)/, 'Hihat Closed $1')
+    .replace(/^Hihat/, 'Hi-Hat')
+    .replace('Semi Open', 'Semi-Open')
+    .replace('EKit', 'E-Kit');
+}
+
+function attributes(tag: string) {
+  return Object.fromEntries(Array.from(tag.matchAll(/\s([\w:-]+)\s*=\s*(["'])(.*?)\2/gs),
+    match => [match[1], match[3]]));
+}
+
+function decodeXml(text: string) {
+  const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+  return text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);/g, (_, key: string) =>
+    entities[key] ?? String.fromCodePoint(Number(key.slice(1).replace(/^x/, '0x'))));
+}
+
+export function parseMlDrumsMpreset(text: string, info: { id: string; name?: string; vendor?: string }): DrumMap {
+  const xml = text.replace(/<!--[\s\S]*?-->/g, '').trim();
+  const root = /^(?:<\?xml\s[^?]*\?>\s*)?<root(?=\s|>)([^>]*)>([\s\S]*)<\/root\s*>$/.exec(xml);
+  if (!root) throw new Error('Expected an ML Drums preset with a <root> element');
+  const name = decodeXml(attributes(root[1]).presetName ?? '').trim() || info.name || 'ML Drums';
+  const identity = metadata({ id: info.id, name, vendor: info.vendor ?? 'ML Sound Lab' }, 'ML Drums');
+  const keys = new Map<number, { name: string; second: boolean }>();
+  const primary = new Set<string>();
+  for (const [tag] of root[2].matchAll(/<PARAM\s[^>]*>/g)) {
+    const { id, value } = attributes(tag);
+    const match = /^midikey___0([A-Za-z][A-Za-z0-9]*)([12])Key$/.exec(id);
+    if (!match || !/^\d+(?:\.0+)?$/.test(value?.trim())) continue;
+    const midi = Number(value);
+    if (midi > 127 || keys.has(midi)) continue;
+    const name = mlDrumsName(match[1]);
+    const second = match[2] === '2';
+    if (!second) primary.add(name);
+    keys.set(midi, { name, second });
+  }
+  if (!keys.size) throw new Error('ML Drums preset has no valid midikey___0 entries');
+  const entries = Array.from(keys, ([midi, { name, second }]) => {
+    const label = second && primary.has(name) ? name + ' Alternative' : name;
+    return drumMapEntry(label, midiToYamahaNote(midi), midi);
+  });
+  return { ...identity, entries };
+}

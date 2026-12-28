@@ -1,3 +1,5 @@
+import { midiToYamahaNote } from '../domain/mapParser';
+import { speakerButton } from './instrumentLabels';
 import type { DrumMap, TrackDocument, UnmatchedGroup, UnmatchedDecision } from '../domain/types';
 
 type Decisions = TrackDocument['decisions'];
@@ -11,6 +13,14 @@ export function panelChoice(targetMapId: string, source: UnmatchedGroup['source'
   const decision: UnmatchedDecision = action === 'redirect' ? { kind: 'redirect', midi: Number(pitch) }
     : action === 'mute' ? { kind: 'mute' } : { kind: 'keep' };
   return { targetMapId, source, decision };
+}
+
+export function unmatchedLabel(active: DrumMap, { source, noteIds }: UnmatchedGroup) {
+  const name = source.articulationId === null
+    ? `${midiToYamahaNote(source.originalMidi)} (${source.originalMidi})`
+    : active.entries.find(e => e.articulationId === source.articulationId && !e.alternative)?.name
+      ?? source.articulationId;
+  return `${name} · ${noteIds.length} ${noteIds.length === 1 ? 'note' : 'notes'}`;
 }
 
 export function mountRemapPanel(main: HTMLElement, apply: (choices: Decisions) => void,
@@ -33,7 +43,7 @@ export function mountRemapPanel(main: HTMLElement, apply: (choices: Decisions) =
   }, { signal });
   signal.addEventListener('abort', () => panel.remove());
 
-  function update(active: DrumMap, map?: DrumMap, groups: UnmatchedGroup[] = []) {
+  function update(active: DrumMap, map?: DrumMap, groups: UnmatchedGroup[] = [], notes: TrackDocument['notes'] = []) {
     const next = JSON.stringify([map?.id, groups.map(g => [g.source, g.noteIds.length])]);
     if (next === key) return;
     key = next;
@@ -42,21 +52,26 @@ export function mountRemapPanel(main: HTMLElement, apply: (choices: Decisions) =
     panel.hidden = !map || !groups.length;
     if (!map || panel.hidden) return;
     panel.querySelector('strong')!.textContent = 'Unmatched articulations · ' + map.name;
+    const pitches = new Map(notes.map(n => [n.id, n.originalMidi]));
     read = groups.map(group => {
       const { source, noteIds } = group;
-      const name = source.articulationId === null
-        ? `MIDI ${source.originalMidi} · Ch ${source.channel + 1}`
-        : active.entries.find(e => e.articulationId === source.articulationId && !e.alternative)?.name
-          ?? source.articulationId;
+      const pitch = source.articulationId === null ? source.originalMidi : pitches.get(noteIds[0])!;
       const row = document.createElement('div');
       row.innerHTML = `<span></span><select aria-label="Action">
         <option value="redirect">Redirect</option><option value="mute">Mute</option>
         <option value="keep">Keep Pitch</option></select><select aria-label="Target articulation"></select>`;
-      row.querySelector('span')!.textContent = `${name} · ${noteIds.length} ${noteIds.length === 1 ? 'note' : 'notes'}`;
+      const label = row.querySelector('span')!;
+      label.textContent = unmatchedLabel(active, group);
+      if (source.articulationId === null) label.title = `MIDI ${pitch} · Ch ${source.channel + 1}`;
+      const speaker = speakerButton();
+      speaker.dataset.pitch = String(pitch);
+      speaker.title = 'Audition ' + label.textContent;
+      speaker.setAttribute('aria-label', speaker.title);
+      row.prepend(speaker);
       const [action, target] = row.querySelectorAll('select');
       for (const entry of map.entries) {
         const option = document.createElement('option');
-        option.textContent = `${entry.name} (${entry.midi})`;
+        option.textContent = `${entry.name} (${entry.note} / ${entry.midi})`;
         option.value = String(entry.midi);
         target.add(option);
       }
