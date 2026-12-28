@@ -18,14 +18,15 @@ export function mountPopover(root: HTMLElement, signal: AbortSignal, onClose?: (
     panel.style.top = Math.max(4, Math.min(bottom + 3, innerHeight - panel.offsetHeight - 4)) + 'px';
   }
 
-  close();
-  trigger.addEventListener('click', () => {
+  function open() {
     trigger.blur();
-    if (!panel.hidden) return close();
     trigger.setAttribute('aria-expanded', 'true');
     panel.hidden = false;
     position();
-  }, options);
+  }
+
+  close();
+  trigger.addEventListener('click', () => panel.hidden ? open() : close(), options);
   panel.addEventListener('click', event => {
     const target = event.target;
     if (target instanceof HTMLElement && target.matches('button, input[type=checkbox]')) target.blur();
@@ -62,5 +63,5 @@ export function mountPopover(root: HTMLElement, signal: AbortSignal, onClose?: (
   observer.observe(panel);
   window.addEventListener('resize', position, options);
   signal.addEventListener('abort', () => { observer.disconnect(); close(); });
-  return { trigger, panel, close };
+  return { trigger, panel, open, close };
 }

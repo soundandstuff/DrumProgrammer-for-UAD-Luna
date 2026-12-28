@@ -1,3 +1,4 @@
+import { renderTagEditor } from './presetTags';
 import { serializeDrumMapBundle, serializeDrumMapCsv, serializeDrumMapJson } from '../domain/mapParser';
 import { buildMidiExportFilename, buildMidiFile, type MidiExportOptions } from '../domain/midiExport';
 import { populateMapPicker } from './mapPicker';
@@ -28,7 +29,8 @@ function download(name: string, data: BlobPart, type = name.endsWith('.csv') ? '
 }
 
 export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, all: () => readonly DrumMap[],
-                                create: (name: string) => Promise<void>, midiContext: () => MidiContext,
+                                create: (name: string) => Promise<void>, saveTags: (map: DrumMap, tags: string[]) => void,
+                                midiContext: () => MidiContext,
                                 report: (message: string) => void, signal: AbortSignal) {
   const root = document.getElementById('map-actions')!;
   root.innerHTML = `<button aria-label="Drum map actions" title="Drum map actions">⋯</button>
@@ -38,6 +40,8 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
         <input aria-label="Custom map name" placeholder="Map name">
         <div class="actions"><button>Save</button><button>Cancel</button></div>
       </div>
+      <button hidden>Tags…</button>
+      <section class="tag-editor" hidden></section>
       <button>Import Map (.csv, .json, .mpreset)</button>
       <button>Export Current Map (JSON)</button>
       <button>Export Current Map (CSV)</button>
@@ -55,14 +59,28 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
   const midi = root.querySelector<HTMLElement>('.midi-export')!;
   const [target, scope] = midi.querySelectorAll('select');
   const start = midi.querySelector('input')!;
-  const { panel, close } = mountPopover(root, signal, () => {
+  const tagEditor = root.querySelector<HTMLElement>('.tag-editor')!;
+  const { panel, close, open } = mountPopover(root, signal, () => {
+    tagEditor.parentElement!.classList.remove('editing-tags');
+    tagEditor.hidden = true;
     target.blur();
     scope.blur();
     editor.hidden = midi.hidden = true;
   });
   target.onchange = () => target.blur();
   scope.onchange = () => scope.blur();
-  const [duplicate, save, cancel, upload, json, csv, bundle, toggleMidi, exportMidi, cancelMidi] = panel.querySelectorAll('button');
+  const [duplicate, save, cancel, tags, upload, json, csv, bundle, toggleMidi, exportMidi, cancelMidi] = panel.querySelectorAll('button');
+  function editTags(map: DrumMap) {
+    close();
+    panel.classList.add('editing-tags');
+    tagEditor.hidden = false;
+    open();
+    renderTagEditor(tagEditor, map, all(), values => {
+      close();
+      saveTags(map, values);
+    }, close);
+  }
+  tags.onclick = () => editTags(current());
   duplicate.onclick = () => {
     midi.hidden = true;
     editor.hidden = false;
@@ -141,11 +159,13 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
     }
   };
 
-  return (blocked: boolean, trackChanged = false) => {
-    if (trackChanged) close();
+  function update(blocked: boolean, trackChanged = false) {
+    if (trackChanged || (blocked && !tagEditor.hidden)) close();
+    tags.hidden = blocked || !current().userPreset;
     if (blocked) midi.hidden = true;
     else if (!midi.hidden) syncScope();
     toggleMidi.disabled = blocked;
     duplicate.disabled = save.disabled = json.disabled = csv.disabled = blocked;
-  };
+  }
+  return { update, editTags };
 }

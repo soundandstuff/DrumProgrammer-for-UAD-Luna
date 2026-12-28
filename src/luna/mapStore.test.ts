@@ -15,6 +15,7 @@ it('serializes local imports and reloads validated maps with independent IDs', a
     const [, saved] = await Promise.all([store.importFile(csv), store.importFile(json), store.importFile(csv)]);
     expect(saved.map(m => m.name)).toEqual(['Kit', 'General MIDI']);
     const loaded = await new MapStore(client).load();
+    expect(loaded.every(map => map.userPreset)).toBe(true);
     expect(loaded.slice(0, 2)).toEqual(saved);
     expect(new Set(['gm', ...loaded.map(m => m.id)]).size).toBe(4);
     await client.storage.context('drum-programmer-maps').set('maps', [{ ...saved[0], entries: [] }]);
@@ -51,12 +52,33 @@ it('persists a named copy and appends every bundled map with a fresh ID', async 
     const store = new MapStore(client);
     const base = getBuiltInMap('gm')!;
     const copy = await store.createCustomMap(base, ' Kit ');
-    expect(copy).toMatchObject({ name: 'Kit', vendor: 'Custom', entries: base.entries });
-    const bundle = new File([serializeDrumMapBundle([base, copy])], 'maps.json');
+    expect(copy).toMatchObject({ name: 'Kit', vendor: 'Custom', userPreset: true, entries: base.entries });
+    const tagged = await store.updateTags(copy, [' Rock ', 'rock', '', 'Live']);
+    const bundle = new File([serializeDrumMapBundle([base, tagged])], 'maps.json');
     const maps = await store.importFile(bundle);
+    expect(maps.map(m => m.tags)).toEqual([['Rock', 'Live'], undefined, ['Rock', 'Live']]);
     expect(maps.map(m => m.name)).toEqual(['Kit', base.name, 'Kit']);
     expect(new Set(maps.filter(m => m.id.startsWith('custom-')).map(m => m.id)).size).toBe(3);
     expect(await store.load()).toEqual(maps);
+  } finally {
+    await client.close();
+  }
+});
+
+it('updates and clears legacy tags in place without creating duplicate map IDs', async () => {
+  const mock = new Luna.MockEngine();
+  const legacy = { ...getBuiltInMap('ml-drums')!, id: 'legacy' };
+  mock.preferenceFiles.set('drum-programmer-maps', { maps: [legacy] });
+  const client = await Luna.connect({ port_: mock.port() });
+  try {
+    const store = new MapStore(client);
+    const [preset] = await store.load();
+    expect(preset.userPreset).toBe(true);
+    await store.updateTags(preset, ['Live']);
+    const [tagged] = await store.load();
+    expect(tagged.tags).toEqual(['Live']);
+    await store.updateTags(tagged, []);
+    expect(await store.load()).toEqual([{ ...preset, tags: [] }]);
   } finally {
     await client.close();
   }

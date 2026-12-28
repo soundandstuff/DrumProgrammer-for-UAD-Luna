@@ -124,6 +124,17 @@ export function parseDrumMapJson(text: string) {
   return parseMap(readJson(text));
 }
 
+export function normalizeTags(tags: unknown): string[] {
+  const unique = new Map<string, string>();
+  if (Array.isArray(tags)) {
+    for (const value of tags) {
+      const tag = typeof value === 'string' ? value.trim() : '';
+      if (tag && !unique.has(tag.toLowerCase())) unique.set(tag.toLowerCase(), tag);
+    }
+  }
+  return [...unique.values()];
+}
+
 function parseMap(data: unknown): DrumMap {
   const identity = metadata(data, 'JSON');
   if (!data || typeof data !== 'object' || !('entries' in data) ||
@@ -133,6 +144,8 @@ function parseMap(data: unknown): DrumMap {
   const seen = new Set<number>();
   return {
     ...identity,
+    ...('userPreset' in data && data.userPreset === true && { userPreset: true }),
+    ...('tags' in data && { tags: normalizeTags(data.tags) }),
     entries: data.entries.map((row, i) => entry(row, `JSON entries[${i}]`, seen)),
   };
 }

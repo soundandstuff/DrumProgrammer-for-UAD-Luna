@@ -1,13 +1,6 @@
 import type { DrumMap } from '../domain/types';
 
-function vendorOrder(vendor: string) {
-  switch (vendor) {
-    case 'Standard / DAW': return 0;
-    case 'Other': return 2;
-    case 'Imported': return 3;
-    default: return 1;
-  }
-}
+export const USER_PRESETS = 'User Presets';
 
 function group(label: string, maps: readonly DrumMap[], title: (map: DrumMap) => string) {
   const element = document.createElement('optgroup');
@@ -16,19 +9,33 @@ function group(label: string, maps: readonly DrumMap[], title: (map: DrumMap) =>
   return element;
 }
 
-function vendorGroups(maps: readonly DrumMap[], title: (map: DrumMap) => string) {
-  const groups = new Map<string, DrumMap[]>();
+export function mapGroups(maps: readonly DrumMap[], bestCount = 0) {
+  const users: DrumMap[] = [];
+  const best: DrumMap[] = [];
+  const vendors = new Map<string, DrumMap[]>();
   for (const map of maps) {
-    const vendor = map.vendor || 'Imported';
-    if (!groups.has(vendor)) groups.set(vendor, []);
-    groups.get(vendor)!.push(map);
+    if (map.userPreset) users.push(map);
+    else if (best.length < bestCount) best.push(map);
+    else {
+      const vendor = map.vendor || 'Other';
+      if (!vendors.has(vendor)) vendors.set(vendor, []);
+      vendors.get(vendor)!.push(map);
+    }
   }
-  return [...groups].sort(([a], [b]) => vendorOrder(a) - vendorOrder(b) || a.localeCompare(b))
-    .map(([vendor, items]) => group(vendor, items.sort((a, b) => a.name.localeCompare(b.name)), title));
+  const groups = [...vendors].sort(([a], [b]) => a.localeCompare(b));
+  groups.unshift([USER_PRESETS, users]);
+  for (const [, items] of groups) items.sort((a, b) => a.name.localeCompare(b.name));
+  if (best.length) groups.splice(1, 0, ['Best Matches', best]);
+  return groups;
+}
+
+function options(maps: readonly DrumMap[], title: (map: DrumMap) => string, bestCount = 0) {
+  return mapGroups(maps, bestCount).filter(([, items]) => items.length)
+    .map(([label, items]) => group(label, items, title));
 }
 
 export function populateMapPicker(select: HTMLSelectElement, maps: readonly DrumMap[], selectedId?: string): void {
-  select.replaceChildren(...vendorGroups(maps, map => map.name));
+  select.replaceChildren(...options(maps, map => map.name));
   select.value = selectedId ?? '';
 }
 
@@ -45,8 +52,6 @@ export function populateSourceMapPicker(
     maps.push(map);
   }
   const title = (map: DrumMap) => titles.get(map.id)!;
-  select.replaceChildren();
-  if (maps.length) select.append(group('Best Matches', maps.slice(0, 5), title));
-  select.append(...vendorGroups(maps.slice(5), title));
+  select.replaceChildren(...options(maps, title, 5));
   select.value = selectedId && titles.has(selectedId) ? selectedId : maps[0]?.id ?? '';
 }

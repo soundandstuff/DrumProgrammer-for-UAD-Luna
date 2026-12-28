@@ -34,8 +34,8 @@ it('orders vendors and map names and selects the active map', () => {
   const { select, stub } = picker();
   populateMapPicker(select, maps, 'pop');
   const groups = stub.children;
-  expect(groups.map(group => group.label)).toEqual(['Standard / DAW', 'A', 'Z', 'Other', 'Imported']);
-  expect(groups[2].children.map(option => option.value)).toEqual(['blues', 'pop', 'rock']);
+  expect(groups.map(group => group.label)).toEqual(['A', 'Other', 'Standard / DAW', 'Z']);
+  expect(groups[3].children.map(option => option.value)).toEqual(['blues', 'pop', 'rock']);
   expect(select.value).toBe('pop');
 });
 
@@ -50,4 +50,17 @@ it('keeps the top five in rank order and groups remaining matches without duplic
   expect(select.value).toBe('blues');
   populateSourceMapPicker(select, ranked, 'missing');
   expect(select.value).toBe('local');
+});
+
+it('separates user presets from their vendor and the top five built-in matches', () => {
+  const { select, stub } = picker();
+  const catalog = [{ ...map('My Kit', 'Z'), userPreset: true }, ...maps];
+  populateMapPicker(select, catalog);
+  expect(stub.children[0].label).toBe('User Presets');
+  expect(stub.children.at(-1)?.children).toHaveLength(3);
+  populateSourceMapPicker(select, catalog.map(map => ({ map, percent: 100 })));
+  expect(stub.children.map(group => group.label)).toEqual(['User Presets', 'Best Matches', 'Z']);
+  expect(stub.children[1].children).toHaveLength(5);
+  expect(stub.children.flatMap(group => group.children).filter(option => option.value === 'my kit')).toHaveLength(1);
+  expect(select.value).toBe('my kit');
 });

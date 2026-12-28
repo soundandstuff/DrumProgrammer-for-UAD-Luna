@@ -1,5 +1,5 @@
 import { getBuiltInMap } from '../domain/builtInMaps';
-import { parseDrumMapBundle, parseDrumMapCsv, parseDrumMapJson, parseMlDrumsMpreset } from '../domain/mapParser';
+import { normalizeTags, parseDrumMapBundle, parseDrumMapCsv, parseDrumMapJson, parseMlDrumsMpreset } from '../domain/mapParser';
 import type { DrumMap } from '../domain/types';
 
 export class MapStore {
@@ -27,7 +27,7 @@ export class MapStore {
       const map = parseDrumMapJson(JSON.stringify(value));
       if (getBuiltInMap(map.id) || ids.has(map.id)) throw new Error('Duplicate drum map ID');
       ids.add(map.id);
-      return map;
+      return { ...map, userPreset: true };
     });
   }
 
@@ -40,9 +40,26 @@ export class MapStore {
   createCustomMap(source: DrumMap, name: string) {
     return this.enqueue(async () => {
       if (!name.trim()) throw new Error('Enter a map name');
-      const map = { ...structuredClone(source), id: 'custom-' + crypto.randomUUID(), name: name.trim(), vendor: 'Custom' };
+      const map = { ...structuredClone(source), id: 'custom-' + crypto.randomUUID(), name: name.trim(), vendor: 'Custom', userPreset: true };
       await this.context.set('map:' + map.id, map);
       return map;
+    });
+  }
+
+  updateTags(map: DrumMap, tags: string[]) {
+    return this.enqueue(async () => {
+      if (getBuiltInMap(map.id)) throw new Error('Cannot tag a built-in map');
+      const legacy = (await this.context.get('maps')) ?? [];
+      if (!Array.isArray(legacy)) throw new Error('Invalid drum map catalog');
+      const index = legacy.findIndex(item => item.id === map.id);
+      const updated = { ...map, userPreset: true, tags: normalizeTags(tags) };
+      if (index < 0) await this.context.set('map:' + map.id, updated);
+      else {
+        const maps = [...legacy];
+        maps[index] = updated;
+        await this.context.set('maps', maps);
+      }
+      return updated;
     });
   }
 
@@ -55,6 +72,7 @@ export class MapStore {
       if (/\.csv$/i.test(file.name)) imported = [parseDrumMapCsv(text, info())];
       else if (/\.(mpreset|xml)$/i.test(file.name)) imported = [parseMlDrumsMpreset(text, info())];
       else imported = parseDrumMapBundle(text).map(map => ({ ...map, id: 'custom-' + crypto.randomUUID() }));
+      imported = imported.map(map => ({ ...map, userPreset: true }));
       for (const map of imported) await this.context.set('map:' + map.id, map);
       return [...maps, ...imported];
     });
