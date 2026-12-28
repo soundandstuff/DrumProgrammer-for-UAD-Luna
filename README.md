@@ -4,16 +4,17 @@ Drum Programmer is a LUNA add-on by soundandstuff for writing drum MIDI
 and moving parts between drum libraries. Open it in the editor or use a
 floating window alongside your session.
 
-## Edit variants
+## Versions
 
-Focus an instrument track and click **+** to save its current MIDI and editor
-settings as **V1**. You start editing a copy, **V2**. Try a different groove,
-then click **V1** to hear the original. Switching variants or clicking **+**
-again saves your current edits first. Each new copy starts from the live track.
+On an instrument track, open **Versions** and choose **+ New Version**.
+This saves the current part as **V1** and starts you on a copy, **V2**.
+The toolbar button now shows the active version. Open it and select **V1**
+to hear the original. Switching or duplicating saves your live edits first.
 
-Double-click a name to rename it. Press Enter or click away to save, or Escape
-to cancel. Click **×** to delete a variant. Deleting the active variant loads
-its neighbor. Deleting the last one leaves the current MIDI in place.
+Edit the active name or notes and click away to save. Enter saves a name
+and Cmd/Ctrl+Enter saves notes. Click a star to rate the version or click
+the same star again to clear it. **Delete** loads the neighboring version.
+Deleting the last one leaves the current MIDI in place.
 
 Variants are saved per track in the session, independently of LUNA playlists
 and track versions. They include transforms, maps, remap decisions and custom
@@ -24,7 +25,7 @@ Notes without a note-off can only change velocity and mute state.
 
 Focus an instrument track in LUNA. The grid places hits from all its MIDI clips
 on the session timeline. By default, brighter diamonds indicate higher velocity.
-Turn on **Velocity Colors** to use the velocity lane’s color scale for the
+Turn on **Velocity Colors** in **⚙ Settings** to use the velocity lane’s color scale for the
 diamonds. Selected hits then have a white outline. The editor remembers this
 preference locally when browser storage is available.
 
@@ -43,11 +44,11 @@ Hold **Option (Alt)** and scroll over the grid or velocity lane to zoom
 around the beat under the pointer.
 
 The playhead follows LUNA across the ruler, marker lanes, grid and velocity lane.
-**Follow** scrolls the view as you navigate or play. It starts on and the
+In **⚙ Settings**, **Follow Playhead** scrolls the view as you navigate or play. It starts on and the
 editor remembers your choice locally. Click or drag the lower ruler ticks
 away from loop edges to move the playhead.
 
-**Session Markers** shows LUNA’s markers and updates as you edit them in
+In **⚙ Settings**, **Session Markers** shows LUNA’s markers and updates as you edit them in
 LUNA. **Drum Markers** shows a separate set saved with the session and
 shared across tracks in this editor. The session lane starts visible and
 the drum lane starts hidden. The editor remembers each choice locally.
@@ -70,9 +71,9 @@ changing the range.
 The ruler shows the loop range in amber when looping is on and in a muted
 color when it’s off. Shading and boundary lines mark the same range behind the hits.
 
-**Play From Stop** switches LUNA’s **Play From Stop Location** preference
+In **⚙ Settings**, **Play From Stop** switches LUNA’s **Play From Stop Location** preference
 on or off. When it’s on, playback resumes where you stopped. Changes in
-LUNA also update the button.
+LUNA also update the checkbox.
 
 Press **Cmd+A** (Mac) or **Ctrl+A** (Windows) to select all hits on visible
 rows across the track, including hits outside the viewport. **Scope** switches
@@ -133,7 +134,12 @@ action for that row.
 target map. **Cancel** leaves the MIDI and active map unchanged. Changing
 tracks discards unapplied choices.
 
-Use **Import Map** to load an ML Drums preset (`.mpreset` or `.xml`) or a
+Open **⋯** beside the drum map picker. **New Custom Map** duplicates the
+current map. Enter a name and click **Save** to switch to the copy.
+Export the current map as JSON or CSV, or export all built-in and saved maps
+in one JSON bundle. Importing a bundle adds a fresh copy of each map.
+
+Use **Import Map** in the same menu to load an ML Drums preset (`.mpreset` or `.xml`) or a
 [CSV or JSON map](#drum-map-formats). The importer reads the preset’s MIDI
 key assignments and uses the preset name, falling back to the filename.
 Each import gets a new ID. CSV maps use the filename without its extension.

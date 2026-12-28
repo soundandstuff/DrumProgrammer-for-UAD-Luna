@@ -212,13 +212,13 @@ canvas { display: block; touch-action: none; }
   min-width: 0;
 }
 #ruler button { flex: 1 0 auto; padding: 0 3px; line-height: normal; }
-#ruler button, header button[aria-pressed] {
+#ruler button {
   width: auto;
   min-width: 0;
   text-align: center;
   cursor: pointer;
 }
-#ruler button[aria-pressed=true], header button[aria-pressed=true] {
+#ruler button[aria-pressed=true], header button[aria-expanded=true] {
   color: var(--luna-list-color-current);
   background: var(--luna-list-color-list-body);
 }
@@ -371,7 +371,7 @@ canvas { display: block; touch-action: none; }
 
 #maps { display: flex; gap: 4px; }
 #maps select { max-width: min(220px, 50vw); }
-#maps button, #remap button { display: inline-block; width: auto; }
+#remap button { display: inline-block; width: auto; }
 #remap {
   flex: none;
   min-width: 0;
@@ -414,34 +414,56 @@ canvas { display: block; touch-action: none; }
 #dismiss { background: transparent; border: 0; }
 #velocity output { color: white; }
 
-#variants, #variants > div, #variants span {
-  display: flex;
-  gap: 3px;
-  height: var(--luna-list-size-row-height);
-}
+header button { cursor: pointer; }
+header button:disabled { opacity: 0.5; cursor: default; }
+#settings > button, #map-actions > button { width: 28px; padding: 0; text-align: center; font-size: 16px; }
+#variants > button { position: relative; max-width: 132px; padding-right: 18px; }
+#variants > button::after { content: '▾'; position: absolute; right: 5px; }
 
-#variants { width: min(192px, 90vw); }
-#variants > div { overflow-x: auto; scrollbar-width: none; }
-#variants > div::-webkit-scrollbar { display: none; }
-#variants span { flex: none; gap: 0; }
-#variants button { width: auto; flex: none; cursor: pointer; }
-#variants button:disabled, #variants button[aria-disabled=true] { opacity: 0.5; cursor: default; }
-#variants span button:first-child {
-  max-width: 108px;
-  border-radius: var(--luna-list-size-radius) 0 0 var(--luna-list-size-radius);
+.popover {
+  position: fixed;
+  z-index: 4;
+  box-sizing: border-box;
+  max-width: calc(100vw - 8px);
+  max-height: calc(100vh - 8px);
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--luna-list-color-border);
+  border-radius: var(--luna-list-size-radius);
+  background: var(--luna-list-color-column-header);
+  box-shadow: 0 4px 14px #0009;
 }
-#variants span button:last-child {
-  padding: 0 4px;
-  border-left: 0;
-  border-radius: 0 var(--luna-list-size-radius) var(--luna-list-size-radius) 0;
+.popover [hidden] { display: none; }
+.popover button { border-color: transparent; }
+.popover label { padding: 0 4px; }
+#settings label:hover, .versions [aria-pressed=true] { background: var(--luna-list-color-selected-row); }
+#settings .popover { width: 156px; }
+#map-actions .popover { width: 242px; }
+#variants .popover { width: 268px; }
+.versions { max-height: 32vh; overflow: auto; }
+.versions [aria-pressed=true], .actions [aria-pressed=true] { color: var(--luna-list-color-current); }
+.popover .editor, #map-actions .popover > div {
+  padding: 6px 4px 0;
+  border-top: 1px solid var(--luna-list-color-border);
 }
-#variants input {
-  width: 84px;
-  font: inherit;
+.popover .editor label { padding: 0; gap: 8px; }
+.popover input:not([type=checkbox]), .popover textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 4px;
   color: inherit;
+  font: inherit;
+  line-height: 16px;
   background: var(--luna-list-color-list-body);
-  border: 1px solid var(--luna-list-color-current);
+  border: 1px solid var(--luna-list-color-border);
+  border-radius: var(--luna-list-size-radius);
 }
+.popover textarea { display: block; resize: vertical; }
+.popover .actions { display: flex; margin: 4px 0; }
+.popover .actions button { text-align: center; }
+#variants .actions button { font-size: 16px; }
+#variants .editor > button { margin-top: 4px; text-align: right; }
 
 .inline-velocity {
   position: fixed;

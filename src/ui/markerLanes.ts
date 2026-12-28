@@ -89,17 +89,17 @@ export function mountMarkerLanes(main: HTMLElement, grid: HTMLCanvasElement, ada
       firstClickBeat = undefined;
     };
 
-    const toggle = document.querySelector<HTMLButtonElement>('#' + row.id + '-toggle')!;
+    const toggle = document.querySelector<HTMLInputElement>('#' + row.id + '-toggle')!;
     const key = 'drum-programmer:show-' + row.id;
     let visible = kind === 'session';
     try { visible = (localStorage.getItem(key) ?? String(visible)) === 'true'; } catch {}
     function updateToggle() {
       row.hidden = !visible;
-      toggle.setAttribute('aria-pressed', String(visible));
+      toggle.checked = visible;
     }
     updateToggle();
-    toggle.addEventListener('click', () => {
-      visible = !visible;
+    toggle.addEventListener('change', () => {
+      visible = toggle.checked;
       updateToggle();
       try { localStorage.setItem(key, String(visible)); } catch {}
       resize();

@@ -25,15 +25,21 @@
       <option value="triplet">Triplet</option>
       <option value="dotted">Dotted</option>
     </select>
-    <label><input id="velocity-colors" type="checkbox">Velocity Colors</label>
-    <button id="follow" title="Link view with LUNA's session playhead" aria-pressed="true">Follow</button>
-    <button id="session-markers-toggle" title="Show/hide LUNA Session Markers lane" aria-pressed="true">Session Markers</button>
-    <button id="drum-markers-toggle" title="Show/hide second Drum-Editor-only Markers lane" aria-pressed="false">Drum Markers</button>
     <div id="guide">
       <select id="guide-track" aria-label="Audio guide track"><option value="">Guide: Off</option></select>
       <div class="slider-label" hidden>Opacity<div id="guide-opacity"></div><output></output></div>
     </div>
     <div class="slider-label">Zoom<div id="zoom"></div></div>
+    <div id="settings">
+      <button title="Settings" aria-label="Settings">⚙</button>
+      <div class="popover" hidden>
+        <label><input id="velocity-colors" type="checkbox">Velocity Colors</label>
+        <label><input id="follow" type="checkbox" checked>Follow Playhead</label>
+        <label><input id="play-from-stop" type="checkbox">Play From Stop</label>
+        <label><input id="session-markers-toggle" type="checkbox" checked>Session Markers</label>
+        <label><input id="drum-markers-toggle" type="checkbox">Drum Markers</label>
+      </div>
+    </div>
   </header>
   <fieldset id="source" hidden>
     <label for="library">Which drum library was this MIDI created with?</label>

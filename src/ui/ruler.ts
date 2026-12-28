@@ -13,14 +13,13 @@ export function mountRuler(main: HTMLElement, grid: HTMLCanvasElement, lane: HTM
   const row = document.createElement('div');
   row.id = 'ruler';
   row.innerHTML = `<div class="controls">
-      <button title="Play From Stop Location On/Off">Play From Stop</button>
       <button title="Toggle session looping">Loop</button>
     </div>
     <canvas aria-label="Bars and beats" title="Drag the top strip or Shift-drag to set a loop. Drag below to seek."></canvas>
     <div id="playhead" hidden></div>`;
   main.before(row);
   const controls = row.querySelector<HTMLElement>('.controls')!;
-  const [toggle, loopToggle] = controls.querySelectorAll('button');
+  const loopToggle = controls.querySelector('button')!;
   const canvas = row.querySelector('canvas')!;
   const ctx = canvas.getContext('2d')!;
   const head = row.querySelector<HTMLElement>('#playhead')!;
@@ -40,14 +39,7 @@ export function mountRuler(main: HTMLElement, grid: HTMLCanvasElement, lane: HTM
 
   function updateToggle() {
     loopToggle.setAttribute('aria-pressed', String(adapter.loopRange.active));
-    const enabled = adapter.playFromStopLocation;
-    toggle.disabled = !adapter.hasPlayFromStopLocation;
-    toggle.setAttribute('aria-pressed', String(enabled === true));
   }
-
-  toggle.addEventListener('click', () => {
-    void adapter.setPlayFromStopLocation(!adapter.playFromStopLocation).catch(report).finally(updateToggle);
-  }, { signal });
 
   function toggleLoop() {
     void adapter.setLooping(!adapter.loopRange.active).catch(report).finally(updateToggle);

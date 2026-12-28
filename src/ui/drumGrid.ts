@@ -1,3 +1,5 @@
+import { mountPopover } from './popover';
+import { mountMapActions } from './mapActions';
 import { mountVariantsBar } from './variantsBar';
 import { mountGuide } from './guideWaveform';
 import { mountMarkerLanes } from './markerLanes';
@@ -81,11 +83,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const extent = document.getElementById('extent')!;
   const input = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!;
   let zoom = 96;
-  const followButton = document.querySelector<HTMLButtonElement>('#follow')!;
+  const follow = input('follow');
   const followKey = 'drum-programmer.follow-playhead';
-  let follow = true;
-  try { follow = localStorage.getItem(followKey) !== 'false'; } catch {}
-  followButton.setAttribute('aria-pressed', String(follow));
+  try { follow.checked = localStorage.getItem(followKey) !== 'false'; } catch {}
   const colors = input('velocity-colors');
   const colorsKey = 'drum-programmer.velocity-colors';
   try { colors.checked = localStorage.getItem(colorsKey) === 'true'; } catch {}
@@ -94,6 +94,17 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const controller = new AbortController();
   const options = { signal: controller.signal };
   releaseSelectFocus(controller.signal);
+  mountPopover(document.getElementById('settings')!, options.signal);
+  const playFromStop = input('play-from-stop');
+  function syncPreference() {
+    if (options.signal.aborted) return;
+    playFromStop.disabled = !adapter.hasPlayFromStopLocation;
+    playFromStop.checked = adapter.playFromStopLocation === true;
+  }
+  syncPreference();
+  playFromStop.addEventListener('change', () => {
+    void adapter.setPlayFromStopLocation(playFromStop.checked).catch(report).finally(syncPreference);
+  }, options);
   const selected = new Set<string>();
   let trackId: string | undefined;
   let hits: Hit[] = [];
@@ -110,7 +121,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const { engine } = adapter;
   const tools = document.createElement('div');
   tools.id = 'maps';
-  tools.innerHTML = `<select aria-label="Drum map"></select><button>Import Map</button>
+  tools.innerHTML = `<select aria-label="Drum map"></select><div id="map-actions"></div>
     <input hidden type="file" accept=".csv,.json,.mpreset,.xml">`;
   track.after(tools);
   const picker = tools.querySelector('select')!;
@@ -133,25 +144,28 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     populateSourceMapPicker(library, ranked, choice);
   }
 
-  function updatePicker() {
+  function availableMaps() {
     const active = trackId && engine.activeMap;
-    const available = active && !maps.some(m => m.id === active.id) ? [...maps, active] : maps;
-    populateMapPicker(picker, available, active ? active.id : undefined);
+    return active && !maps.some(m => m.id === active.id) ? [...maps, active] : maps;
+  }
+
+  function updatePicker() {
+    populateMapPicker(picker, availableMaps(), trackId ? engine.activeMapId : undefined);
   }
 
   async function catalog(upload?: File) {
     try {
       const custom = await (upload ? store.importFile(upload) : store.load());
       if (options.signal.aborted) return;
+      const added = BUILT_IN_MAPS.length + custom.length - maps.length;
       maps = [...BUILT_IN_MAPS, ...custom];
       updatePicker();
       updateSource();
-      if (upload) status.textContent = 'Imported ' + custom.at(-1)!.name;
+      if (upload) status.textContent = added > 1 ? `Imported ${added} maps` : 'Imported ' + custom.at(-1)!.name;
     } catch (error) {
       report((upload ? 'Map import failed' : 'Cannot load drum maps') + ' — ' + error);
     }
   }
-  tools.querySelector('button')!.addEventListener('click', () => file.click(), options);
   file.addEventListener('change', () => {
     const upload = file.files?.[0];
     file.value = '';
@@ -169,6 +183,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function updateLock() {
     variants(blocking());
+    mapActions(blocking());
     transforms.setDisabled(engine.saving || (!!owner && owner !== 'slider'));
     source.disabled = picker.disabled = remap.panel.disabled = blocking();
   }
@@ -206,6 +221,16 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       }
     },
   };
+  const mapActions = mountMapActions(file, () => engine.activeMap, availableMaps, name =>
+    lock.commit(async () => {
+      const target = adapter.trackId;
+      const created = await store.createCustomMap(engine.activeMap, name);
+      if (options.signal.aborted) return;
+      maps = [...maps, created];
+      updatePicker();
+      updateSource();
+      if (target === adapter.trackId) await engine.requestMapSwitch(created);
+    }), options.signal);
   const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal);
   function clearPreview() {
     previewBeats = undefined;
@@ -304,6 +329,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const next = adapter.loopRange;
     if (preference !== adapter.playFromStopLocation || next.active !== sessionLoop.active) {
       preference = adapter.playFromStopLocation;
+      syncPreference();
       ruler.updateToggle();
     }
     if (next.active !== sessionLoop.active || next.startBeats !== sessionLoop.startBeats
@@ -316,7 +342,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     if (playhead === lastPlayheadBeats) return;
     lastPlayheadBeats = playhead;
     ruler.position();
-    if (!follow || lock.active || ruler.isDragging()) return;
+    if (!follow.checked || lock.active || ruler.isDragging()) return;
     const width = main.clientWidth - labels.offsetWidth;
     const playheadX = x(playhead);
     // Grow in pages beyond the last hit, avoiding a layout change on every tick.
@@ -527,6 +553,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     refreshPending = false;
     cancel();
     if (trackId !== adapter.trackId) {
+      mapActions(true, true);
       choice = undefined;
       selected.clear();
       main.scrollTo(0, 0);
@@ -684,10 +711,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   document.addEventListener('visibilitychange', zoomSlider.cancel, options);
   document.addEventListener('visibilitychange', cancel, options);
   main.addEventListener('scroll', draw, options);
-  followButton.addEventListener('click', () => {
-    follow = !follow;
-    followButton.setAttribute('aria-pressed', String(follow));
-    try { localStorage.setItem(followKey, String(follow)); } catch {}
+  follow.addEventListener('change', () => {
+    try { localStorage.setItem(followKey, String(follow.checked)); } catch {}
   }, options);
   colors.addEventListener('change', () => {
     try { localStorage.setItem(colorsKey, String(colors.checked)); } catch {}
