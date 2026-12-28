@@ -129,5 +129,5 @@ export function mountVelocityLane(main: HTMLElement, grid: HTMLCanvasElement, lo
       if (drag?.pointer === event.pointerId) cancel();
     }, { signal });
   }
-  return { draw, readout, cancel, dispose: () => lane.remove() };
+  return { lane, draw, readout, cancel, dispose: () => lane.remove() };
 }

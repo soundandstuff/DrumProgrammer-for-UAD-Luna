@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { parseDrumMapCsv } from '../domain/mapParser';
-import { dragDelta, hitDiamond, marquee, xBeat, zoomScrollLeft } from './gridMath';
+import { dragDelta, hitDiamond, marquee, xBeat, zoomScrollLeft, zoomScrollLeftAt } from './gridMath';
 import { visibleRows } from './rowFilter';
 
 it('anchors zoom at the center beat after scrolling and pins the left edge', () => {
@@ -10,6 +10,13 @@ it('anchors zoom at the center beat after scrolling and pins the left edge', () 
   expect(zoomScrollLeft(0, 600, 96, 144)).toBe(0);
   expect(zoomScrollLeft(320, 0, 96, 144)).toBe(0);
   expect(zoomScrollLeft(10, 600, 96, 48)).toBe(0);
+});
+
+it('keeps the cursor beat fixed even when zooming in from the left edge', () => {
+  const left = zoomScrollLeftAt(0, 157, 96, 123.5);
+  expect(xBeat(left + 157, 123.5)).toBeCloseTo(xBeat(157, 96));
+  expect(zoomScrollLeftAt(320, 80, 96, 48)).toBe(124);
+  expect(zoomScrollLeftAt(10, 157, 96, 48)).toBe(0);
 });
 
 it('filters mapped and unused pitches independently using rendered pitches', () => {
