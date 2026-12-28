@@ -519,3 +519,37 @@ it('keeps a newer snapshot saved by another window while renaming a variant', as
   expect(engine.document.notes[0].baseVelocity).toBe(61);
 });
 
+it('renders restored variant velocities exactly when clips were added or deleted', async () => {
+  const { adapter, engine, session, track, mock } = await setup([42]);
+  const lane = session.playlistFor(track)!;
+  const velocities = () => lane.clips.items.flatMap(c => c.midi.notes.items.map(n => n.velocity)).sort((a, b) => a - b);
+  const rendered = () => engine.getRenderedNotes().map(n => n.velocity).sort((a, b) => a - b);
+  await engine.setVelocities([{ id: engine.document.notes[0].id, velocity: 80 }]);
+  await engine.setHumanize({ seed: 1, maxOffsetBeats: 0, maxVelocityChange: -30 });
+  await adapter.createVariant();
+  const [added] = adapter.variants;
+  const id = mock.addMidiClip('s', 'kit', { startTick: 4 * Luna.TICKS_PER_BEAT });
+  await mock.settled();
+  await session.client.settled();
+  await lane.clips.byId(id)!.addNotes([{ pitch: 36, velocity: 120, tick: 0, lengthTicks: 120 }]);
+  await vi.waitFor(() => expect(engine.document.notes).toHaveLength(2));
+  await adapter.switchVariant(added.id);
+  expect(velocities()).toEqual([80, 120]);
+  expect(rendered()).toEqual([80, 120]);
+
+  // Two hits pulled to their mean of 100 by negative Humanize Vel.
+  await engine.setHumanize({ seed: 1, maxOffsetBeats: 0, maxVelocityChange: 0 });
+  const hit = engine.document.notes.find(n => n.clipId !== id)!;
+  await engine.setVelocities([{ id: hit.id, velocity: 80 }]);
+  await engine.setHumanize({ seed: 1, maxOffsetBeats: 0, maxVelocityChange: -30 });
+  expect(velocities()).toEqual([100, 100]);
+  const saved = await adapter.createVariant();
+  // Leave the saved take inactive so deleting the clip cannot overwrite it.
+  await adapter.switchVariant(added.id);
+  mock.removeNode(lane.clips.byId(id)!.path);
+  await mock.settled();
+  await vi.waitFor(() => expect(engine.document.notes).toHaveLength(1));
+  await adapter.switchVariant(saved!.id);
+  expect(velocities()).toEqual([100]);
+  expect(rendered()).toEqual([100]);
+});

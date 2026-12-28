@@ -297,10 +297,20 @@ export class LunaAdapter {
       }
       for (const n of wanted.values()) if (n.durationBeats > 0) notes.push({ ...n, clipId });
     }
-    await this.commit('Switch variant', doc, notes, id);
+    // Rebuilding with preserved new clips or without deleted ones changes the average behind
+    // negative Humanize Vel. Keep the restored MIDI velocities as manual bases where it would.
+    const merged = new TrackEngine();
+    merged.loadFromClips(doc.trackId, notes.map(n => ({ ...n, startBeats: n.tick / beat })), doc.map, doc);
+    const next = merged.document;
+    const rendered = render(next);
+    const velocities = new Map(notes.map(n => [n.id, n.velocity]));
+    if (rendered.some((n, i) => n.velocity !== velocities.get(next.notes[i].id)))
+      next.notes = next.notes.map((n, i) => rendered[i].velocity === velocities.get(n.id) ? n
+        : { ...n, baseVelocity: velocities.get(n.id)!, manualVelocity: true });
+    await this.commit('Switch variant', next, notes, id);
     this.engine.loadFromClips(doc.trackId, read(this.clips).map(r => ({
       ...r, id: this.ids[r.key], startBeats: r.tick / beat,
-    })), doc.map, doc);
+    })), doc.map, next);
   }
 
   get loopRange() {
