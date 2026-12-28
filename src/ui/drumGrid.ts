@@ -349,10 +349,16 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function updateExtent(minWidth = 0) {
     const lastBeat = Math.max(end, loop.stopBeats > loop.startBeats ? loop.stopBeats : 0);
-    extent.style.width = labels.offsetWidth + Math.max(minWidth, x(lastBeat + 4)) + 'px';
+    const labelWidth = labels.offsetWidth;
+    const visibleEnd = main.scrollLeft + (main.clientWidth - labelWidth);
+    extent.style.width = labelWidth + Math.max(minWidth, visibleEnd, x(lastBeat + 4)) + 'px';
   }
 
   function setZoom(value: number, cursor?: number, pinStart = false) {
+    if (gesture) {
+      zoomSlider.setValue(zoom);
+      return;
+    }
     const next = Math.max(minZoom, Math.min(maxZoom, value));
     if (next === zoom) return;
     const width = Math.max(0, main.clientWidth - labels.offsetWidth);

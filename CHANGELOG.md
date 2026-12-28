@@ -72,6 +72,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Zoom is ignored while dragging or selecting drum hits, and toggling the loop
+  no longer shifts the horizontal view on short tracks.
 - **Swing** now delays off-beat hits at 0% Strength while preserving their
   timing offsets.
 - Double-clicking Humanize Vel now saves zero even if the first click is still saving.
