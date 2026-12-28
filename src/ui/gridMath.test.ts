@@ -58,6 +58,8 @@ it('snaps the session anchor or moves freely, clamping once across clips', () =>
   expect(dragDelta(8.1, 0.2, 0.1)).toBeCloseTo(0.2);
   expect(dragDelta(8.1, -1, 0.1, [7, 7.25])).toBe(-0.1);
   expect(dragDelta(8.1, -1, 0.1)).toBe(-0.1);
+  expect(dragDelta(8.5, 0.125, -0.5)).toBeCloseTo(0.125);
+  expect(dragDelta(8.5, -1, -0.5)).toBeCloseTo(0);
 });
 
 it('centers navigation near either edge and clamps to the available scroll range', () => {

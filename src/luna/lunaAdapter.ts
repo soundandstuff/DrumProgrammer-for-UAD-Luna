@@ -87,6 +87,39 @@ function isApplied(rows: Row[], ids: Bindings, notes: Target[], target: Map<stri
   return bound;
 }
 
+function applyError(label: string, clips: Luna.Clip[], rows: Row[], ids: Bindings,
+                    notes: Target[], target: Map<string, Target>): Error {
+  const where = (n: Row | Target) =>
+    'clip ' + (clips.findIndex(c => c.id === n.clipId) + 1) + ', MIDI ' + n.pitch +
+    ' at clip beat ' + Number((n.tick / beat).toFixed(3));
+  const present = new Set(rows.map(position));
+  const missing = notes.filter(n => n.durationBeats > 0 && !present.has(position(n)));
+  let detail = 'read-back did not match';
+  if (missing.length) {
+    detail = missing.length + ' expected note position(s) missing; first: ' + where(missing[0]);
+  } else {
+    const bound = bind(rows, ids, notes);
+    for (const r of rows) {
+      const n = target.get(bound[r.key]);
+      let mismatch = '';
+      if (!n || position(n) !== position(r)) {
+        mismatch = 'unexpected note in ' + where(r);
+        if (n) mismatch += '; expected ' + where(n);
+      } else if (n.velocity !== r.velocity) {
+        mismatch = where(r) + ' has velocity ' + r.velocity + '; expected ' + n.velocity;
+      } else if (r.muted && !n.muted) {
+        mismatch = where(r) + ' is muted; expected unmuted';
+      }
+      if (mismatch) {
+        detail = mismatch;
+        break;
+      }
+    }
+  }
+  return new Error('LUNA did not apply the MIDI edit (' + label + '): ' + detail +
+    '. Expected ' + notes.length + ' notes, read ' + rows.length + '.');
+}
+
 function addition(n: Row | Target) {
   return { pitch: n.pitch, channel: n.channel, tick: n.tick,
     velocity: n.velocity, lengthTicks: Math.max(1, Math.round(n.durationBeats * beat)) };
@@ -658,7 +691,7 @@ export class LunaAdapter {
         bound = isApplied(rows, ids, notes, target);
         if (bound) break;
         const remaining = deadline - performance.now();
-        if (remaining <= 0) throw new Error('LUNA did not apply the MIDI edit');
+        if (remaining <= 0) throw applyError(label, this.clips, rows, ids, notes, target);
         await new Promise(resolve => setTimeout(resolve, Math.min(60, remaining)));
       }
       // addNotes cannot set enabled, and new row IDs are hidden until commit.

@@ -170,7 +170,9 @@ function renderNote(
     }
   }
 
-  startBeats = Math.max(0, startBeats);
+  // Split and trimmed clips retain hidden notes before their start.
+  // Keep those notes in place; explicit moves update baseStartBeats.
+  startBeats = note.baseStartBeats < 0 ? note.baseStartBeats : Math.max(0, startBeats);
   const tick = toTick(startBeats, ticksPerBeat);
   return { ...note, tick, startBeats, velocity };
 }

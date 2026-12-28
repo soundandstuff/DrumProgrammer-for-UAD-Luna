@@ -159,8 +159,8 @@ export function mountMarkerLanes(main: HTMLElement, grid: HTMLCanvasElement, ada
     return { row, controls, track, update, draw, endPixel, get end() { return visible ? end : 0; } };
   }
 
-  const session = lane('session', 'Session');
-  const drum = lane('drum', 'Drum');
+  const session = lane('session', 'Session markers');
+  const drum = lane('drum', 'Drum markers');
   function add(beat: number) {
     void adapter.addDrumMarker(loopBeat(beat, getSnap())).catch(report);
   }
