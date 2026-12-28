@@ -2,6 +2,9 @@ import { detectBuiltInMapForPlugin, getBuiltInMap } from '../domain/builtInMaps'
 import { LUNA_TICKS_PER_BEAT as beat } from '../domain/transform';
 import { TrackEngine, render, type ClipNote, type Document } from '../engine/trackEngine';
 
+export type SessionMarker = { id: number; name: string; beat: number; color?: string };
+export type DrumMarker = { id: string; name: string; beat: number };
+
 type Audition = { pitch: number; trackId: string; started: Promise<void>; stopping?: Promise<void> };
 type Bindings = Record<string, string>;
 type Saved = { revision: string; doc: Document; ids: Bindings };
@@ -60,6 +63,7 @@ function addition(n: Row | ClipNote) {
 export class LunaAdapter {
   readonly engine = new TrackEngine((...args) => this.commit(...args));
   private store: Luna.StorageContext;
+  private markerStore: Luna.StorageContext;
   private midi: Luna.SendMidi;
   private held = new Set<Audition>();
   private clips: Luna.Clip[] = [];
@@ -74,10 +78,12 @@ export class LunaAdapter {
   private focusChanged = false;
   private undoUid?: string | null;
   private snapshot = '';
+  private markerWork: Promise<unknown> = Promise.resolve();
   private work = Promise.resolve();
 
   constructor(private session: Luna.Session, private luna?: Luna.Client) {
     this.store = session.storage.context('drum-programmer');
+    this.markerStore = session.storage.context('drum-programmer.markers');
     this.midi = new Luna.SendMidi(session.client);
   }
 
@@ -87,6 +93,82 @@ export class LunaAdapter {
   get clipOffsets() { return new Map(this.clips.map(c => [c.id, (c.start.value ?? 0) / beat])); }
   get playheadBeats() { return this.session.transport.tick / beat; }
   get isPlaying() { return this.session.transport.playing.value === true; }
+
+  get sessionMarkers(): SessionMarker[] {
+    const result: SessionMarker[] = [];
+    for (const marker of this.session.markers?.sorted ?? []) {
+      const id = marker.rowid.value, tick = marker.location.value, color = marker.color.value;
+      if (id == null || tick == null || !Number.isFinite(tick)) continue;
+      result.push({ id, name: marker.name.value ?? '', beat: tick / beat,
+        color: color != null && Number.isFinite(color) && color !== 0
+          ? '#' + (color & 0xffffff).toString(16).padStart(6, '0').toUpperCase() : undefined });
+    }
+    return result;
+  }
+
+  private markerValue(id: string) { return this.markerStore.value(id, 'marker'); }
+
+  // One record per marker, so edits from the editor and the floating window never replace each other's markers.
+  get drumMarkers(): DrumMarker[] {
+    const result: DrumMarker[] = [];
+    for (const id of this.markerStore.records.value ?? []) {
+      const raw = this.markerValue(id).value;
+      try {
+        const m = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (typeof m?.name === 'string' && Number.isFinite(m.beat) && m.beat >= 0)
+          result.push({ id, name: m.name, beat: m.beat });
+      } catch {}
+    }
+    return result.sort((a, b) => a.beat - b.beat);
+  }
+
+  onMarkersChange(listener: () => void) {
+    const native = this.session.markers?.onAnyChange(listener, { props: ['rowid', 'name', 'location', 'color'] });
+    let fields: (() => void)[] = [];
+    const watchFields = () => {
+      for (const stop of fields) stop();
+      fields = (this.markerStore.records.value ?? []).map(id => this.markerValue(id).onChange(listener));
+    };
+    watchFields();
+    const records = this.markerStore.records.onChange(() => { watchFields(); listener(); });
+    return () => { native?.(); records(); for (const stop of fields) stop(); };
+  }
+
+  // Queue edits so consecutive edits from this window see the confirmed markers (e.g. for default names).
+  private editMarkers<T>(edit: (markers: DrumMarker[]) => Promise<T>) {
+    const work = this.markerWork.then(() => edit(this.drumMarkers));
+    this.markerWork = work.catch(() => {});
+    return work;
+  }
+
+  private writeMarker(method: 'add' | 'set', { id, name, beat }: DrumMarker) {
+    return this.markerStore[method](id, 'marker', JSON.stringify({ name, beat }));
+  }
+
+  async addDrumMarker(beat: number, name?: string): Promise<DrumMarker> {
+    return this.editMarkers(async markers => {
+      let next = markers.length + 1;
+      while (markers.some(m => m.name === 'Marker ' + next)) next++;
+      const marker = { id: crypto.randomUUID(), name: name?.trim() || 'Marker ' + next,
+        beat: Number.isFinite(beat) ? Math.max(0, beat) : 0 };
+      await this.writeMarker('add', marker);
+      return marker;
+    });
+  }
+
+  async renameDrumMarker(id: string, name: string): Promise<void> {
+    if (!name.trim()) return;
+    await this.editMarkers(async markers => {
+      const marker = markers.find(m => m.id === id);
+      if (marker) await this.writeMarker('set', { ...marker, name: name.trim() });
+    });
+  }
+
+  async deleteDrumMarker(id: string): Promise<void> {
+    await this.editMarkers(async markers => {
+      if (markers.some(m => m.id === id)) await this.markerStore.remove(id);
+    });
+  }
 
   get loopRange() {
     const { looping, loopStart, loopStop } = this.session.transport;
@@ -190,7 +272,8 @@ export class LunaAdapter {
   }
 
   async start() {
-    await Promise.all([this.session.playlists.load(), this.session.undoHistory.load()]);
+    await Promise.all([this.session.playlists.load(), this.session.undoHistory.load(),
+      this.store.load(), this.markerStore.load(), this.session.markers?.load().catch(() => {})]);
     for (const entry of this.session.undoHistory.items) this.history.add(entry.id);
     this.work = this.sync();
     await this.work;

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { parseDrumMapCsv } from '../domain/mapParser';
-import { dragDelta, followScrollLeft, hitDiamond, loopBeat, marquee, resizeLoop, xBeat, zoomScrollLeft, zoomScrollLeftAt } from './gridMath';
+import { chipLefts, dragDelta, followScrollLeft, hitDiamond, loopBeat, marquee, resizeLoop, xBeat, zoomScrollLeft, zoomScrollLeftAt } from './gridMath';
 import { visibleRows } from './rowFilter';
 
 it('anchors zoom at the center beat after scrolling and pins the left edge', () => {
@@ -90,4 +90,9 @@ it('allows free loop movement down to zero with a quarter-beat resize minimum', 
   expect(resizeLoop(loop, 'start', -1)?.startBeats).toBe(0);
   expect(resizeLoop(loop, 'start', 4)?.startBeats).toBe(1.75);
   expect(resizeLoop(loop, 'stop', 0)?.stopBeats).toBe(1.25);
+});
+
+it('nudges stacked marker chips apart so each keeps a clickable sliver', () => {
+  expect(chipLefts([100, 100, 100, 110, 200])).toEqual([100, 116, 132, 148, 200]);
+  expect(chipLefts([])).toEqual([]);
 });
