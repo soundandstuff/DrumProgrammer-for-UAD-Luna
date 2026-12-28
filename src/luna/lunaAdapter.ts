@@ -403,6 +403,31 @@ export class LunaAdapter {
     return () => stops.forEach(stop => stop());
   }
 
+  get bpm(): number {
+    try {
+      const timeline = this.session.musical.timeline;
+      const bpm = timeline.tempoLoaded ? timeline.tempoAt(0) : 120;
+      return Number.isFinite(bpm) && bpm > 0 ? bpm : 120;
+    } catch {
+      return 120;
+    }
+  }
+
+  get timeSignature() {
+    return this.session.transport.timeSignature.value ?? { numerator: 4, denominator: 4 };
+  }
+
+  barStartBeats(beats: number): number {
+    try {
+      const bar = this.barNumber(beats);
+      const start = this.session.musical.timeline.tickAt({ bar }) / beat;
+      if (Number.isFinite(start)) return start;
+    } catch {
+      // The session timeline may still be loading.
+    }
+    return Math.floor(beats);
+  }
+
   barNumber(beats: number) {
     return this.session.musical.timeline.barBeat(Math.round(beats * beat)).bar;
   }

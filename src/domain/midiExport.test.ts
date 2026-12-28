@@ -1,0 +1,74 @@
+import { expect, it } from 'vitest';
+import { buildMidiExportFilename, buildMidiFile, type MidiExportNote } from './midiExport';
+
+const kick = { name: 'Kick', note: 'C1', midi: 36, articulationId: 'kick', alternative: false };
+const sourceMap = { id: 'kit', name: 'Kit', entries: [kick] };
+const note: MidiExportNote = {
+  id: 'a', clipId: 'clip', pitch: 36, channel: 9, startBeats: 0, durationBeats: 1, velocity: 90,
+};
+const options = { sourceMap, trackName: 'Drüms', notes: [note] };
+
+function noteEvents(bytes: Uint8Array) {
+  // These short track names use one length byte, followed by tempo and meter.
+  const nameEnd = 26 + bytes[25];
+  return [...bytes.slice(nameEnd + 7 + 8, -4)];
+}
+
+it('writes one Type 0 track at 480 PPQ with a UTF-8 name and end marker', () => {
+  const { bytes } = buildMidiFile({ ...options, notes: [] });
+  expect([...bytes.slice(0, 18)]).toEqual([
+    77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 224, 77, 84, 114, 107,
+  ]);
+  expect(new DataView(bytes.buffer).getUint32(18)).toBe(bytes.length - 22);
+  const name = new TextEncoder().encode('Drüms (Original)');
+  expect([...bytes.slice(22, 26 + name.length)]).toEqual([0, 255, 3, name.length, ...name]);
+  expect([...bytes.slice(-4)]).toEqual([0, 255, 47, 0]);
+});
+
+it('encodes tempo in microseconds and the meter denominator as an exponent', () => {
+  const { bytes } = buildMidiFile({
+    ...options, notes: [], bpm: 100, timeSignature: { numerator: 7, denominator: 8 },
+  });
+  expect([...bytes.slice(-19, -4)]).toEqual([
+    0, 255, 81, 3, 0x09, 0x27, 0xc0, 0, 255, 88, 4, 7, 3, 24, 8,
+  ]);
+});
+
+it('uses VLQ deltas and releases before retriggering at the same tick', () => {
+  const { bytes } = buildMidiFile({ ...options, notes: [{ ...note, id: 'b', startBeats: 1 }, note] });
+  expect(noteEvents(bytes)).toEqual([
+    0, 0x99, 36, 90, 0x83, 0x60, 0x89, 36, 0,
+    0, 0x99, 36, 90, 0x83, 0x60, 0x89, 36, 0,
+  ]);
+});
+
+it('skips muted notes and clamps pitch, velocity, channel and duration', () => {
+  const { bytes, exportedCount } = buildMidiFile({ ...options, notes: [
+    { ...note, muted: true }, { ...note, id: 'b', pitch: 130, channel: 17, velocity: 0, durationBeats: 0 },
+  ] });
+  expect(exportedCount).toBe(1);
+  expect(noteEvents(bytes)).toEqual([0, 0x91, 127, 1, 1, 0x81, 127, 0]);
+});
+
+it('shifts the first audible bar to bar 1 and preserves the pickup within it', () => {
+  const { bytes } = buildMidiFile({
+    ...options, notes: [{ ...note, muted: true }, { ...note, id: 'b', startBeats: 9.25 }],
+    startAtBar1: true, barStartBeats: beats => Math.floor(beats / 4) * 4,
+  });
+  expect(noteEvents(bytes).slice(0, 2)).toEqual([0x84, 0x58]); // 600 ticks
+});
+
+it('remaps only matched pitches and preserves edited pitches for the current map', () => {
+  const targetMap = { id: 'other', name: 'Other', entries: [{ ...kick, midi: 40 }] };
+  const notes = [note, { ...note, id: 'b', pitch: 77 }];
+  const result = buildMidiFile({ ...options, notes, targetMap });
+  expect(result.unmatchedCount).toBe(1);
+  expect(noteEvents(result.bytes).slice(0, 8)).toEqual([0, 0x99, 40, 90, 0, 0x99, 77, 90]);
+  const current = buildMidiFile({ ...options, notes, targetMap: sourceMap });
+  expect(current.unmatchedCount).toBe(0);
+  expect(noteEvents(current.bytes).slice(0, 8)).toEqual([0, 0x99, 36, 90, 0, 0x99, 77, 90]);
+});
+
+it('builds a safe filename from both names', () => {
+  expect(buildMidiExportFilename(' Drums / A: ', 'Kit #2!')).toBe('drums-a-kit-2.mid');
+});

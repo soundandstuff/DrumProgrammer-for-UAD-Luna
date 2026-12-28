@@ -146,6 +146,22 @@ Each import gets a new ID. CSV maps use the filename without its extension.
 Select the imported map in the toolbar to use it. Imported maps remain
 available across sessions on this computer.
 
+## Export MIDI
+
+Open **⋯** beside the drum map and choose **Export MIDI (.mid)…**.
+**Current / Original** keeps your edited pitches. Choose another **Target Library**
+to remap the file without changing the track. Unmatched hits keep their pitches.
+The status message reports how many were kept.
+
+**Scope** defaults to selected notes, then selected clips, then the whole track.
+Muted notes are skipped. **Start at Bar 1** moves the bar containing the first
+audible hit to bar 1, preserving the hit’s position within that bar. Turn it
+off to keep session positions.
+
+Click **Export .mid** to download a single-track Standard MIDI File (Type 0,
+480 PPQ) with edited timing and velocities, the session’s initial tempo and
+the current time signature.
+
 ## Inline velocity fader
 
 Press and hold a diamond in the drum grid for **220 ms** to open a mini

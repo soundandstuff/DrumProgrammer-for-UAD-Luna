@@ -439,6 +439,8 @@ header button:disabled { opacity: 0.5; cursor: default; }
 #settings label:hover, .versions [aria-pressed=true] { background: var(--luna-list-color-selected-row); }
 #settings .popover { width: 156px; }
 #map-actions .popover { width: 242px; }
+.midi-export label:has(select) { display: grid; margin-bottom: 6px; }
+.midi-export select { min-width: 0; width: 100%; }
 #variants .popover { width: 268px; }
 .versions { max-height: 32vh; overflow: auto; }
 .versions [aria-pressed=true], .actions [aria-pressed=true] { color: var(--luna-list-color-current); }
