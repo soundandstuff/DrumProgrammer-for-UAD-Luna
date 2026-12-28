@@ -487,3 +487,35 @@ it('renames, duplicates and deletes variants without overwriting the remaining t
   expect(adapter.variants).toEqual([]);
   expect(adapter.activeVariantId).toBeNull();
 });
+
+it('keeps a newer snapshot saved by another window while renaming a variant', async () => {
+  const { adapter, engine, session } = await setup([42]);
+  const other = new LunaAdapter(session);
+  onTestFinished(() => other.dispose());
+  await other.start();
+  await adapter.createVariant();
+  const [first, second] = adapter.variants;
+  await adapter.switchVariant(first.id);
+  const store = session.storage.context('drum-programmer.variants');
+  // Hold the rename's write until the other window has saved the edited take.
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => release = resolve);
+  let held = false;
+  for (const method of ['add', 'set'] as const) {
+    const original = store[method].bind(store);
+    vi.spyOn(store, method).mockImplementation(async (record: string, field: string, value?: unknown) => {
+      if (!held && record === 'kit:' + first.id) { held = true; await gate; }
+      return original(record, field, value);
+    });
+  }
+  const renaming = other.renameVariant(first.id, 'Renamed');
+  await vi.waitFor(() => expect(held).toBe(true));
+  await engine.setVelocities([{ id: engine.document.notes[0].id, velocity: 61 }]);
+  await adapter.switchVariant(second.id);
+  release();
+  await renaming;
+  expect(adapter.variants[0].name).toBe('Renamed');
+  await adapter.switchVariant(first.id);
+  expect(engine.document.notes[0].baseVelocity).toBe(61);
+});
+

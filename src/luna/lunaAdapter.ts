@@ -262,7 +262,7 @@ export class LunaAdapter {
     if (!name.trim()) return;
     await this.editVariants(async track => {
       const variant = this.variantStore.get(track, id);
-      if (variant) await this.variantStore.write('set', { ...variant, name: name.trim(), updatedAt: Date.now() });
+      if (variant) await this.variantStore.rename(track, id, name.trim());
     });
   }
 

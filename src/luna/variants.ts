@@ -29,8 +29,9 @@ export class VariantStore {
     let fields: (() => void)[] = [];
     const watchFields = () => {
       fields.forEach(stop => stop());
-      fields = (this.store.records.value ?? []).map(key =>
-        this.store.value(key, key.startsWith('active:') ? 'active' : 'variant').onChange(listener));
+      fields = (this.store.records.value ?? []).flatMap(key =>
+        (key.startsWith('active:') ? ['active'] : ['variant', 'name'])
+          .map(field => this.store.value(key, field).onChange(listener)));
     };
     watchFields();
     const records = this.store.records.onChange(() => { watchFields(); listener(); });
@@ -46,7 +47,10 @@ export class VariantStore {
 
   get(track: string, id: string): EditVariant | undefined {
     const v = this.read(track + ':' + id, 'variant');
-    if (v?.trackUid === track && v.id === id && v.doc?.trackId === track && v.clips) return v;
+    if (v?.trackUid === track && v.id === id && v.doc?.trackId === track && v.clips) {
+      const name = this.read(track + ':' + id, 'name');
+      return typeof name === 'string' ? { ...v, name } : v;
+    }
   }
 
   list(track: string): EditVariantSummary[] {
@@ -73,6 +77,17 @@ export class VariantStore {
 
   write(method: 'add' | 'set', v: EditVariant) {
     return this.store[method](v.trackUid + ':' + v.id, 'variant', JSON.stringify(v));
+  }
+
+  async rename(track: string, id: string, name: string) {
+    const key = track + ':' + id;
+    if (!this.get(track, id)) return;
+    const value = JSON.stringify(name);
+    // The name lives in its own field, so renaming never rewrites a concurrently saved snapshot.
+    if (this.store.value(key, 'name').value === undefined) await this.store.add(key, 'name', value);
+    // add keeps an existing value, so another window's concurrent rename still needs this set.
+    if (this.store.value(key, 'name').value !== value) await this.store.set(key, 'name', value);
+    if (!this.get(track, id)) await this.store.remove(key);
   }
 
   remove(track: string, id: string) {
