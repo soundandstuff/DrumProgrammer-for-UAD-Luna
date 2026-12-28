@@ -133,6 +133,18 @@ Each import gets a new ID. CSV maps use the filename without its extension.
 Select the imported map in the toolbar to use it. Imported maps remain
 available across sessions on this computer.
 
+## Inline velocity fader
+
+Press and hold a diamond in the drum grid for **220 ms** to open a mini
+fader beside it. Keep holding and drag up to play louder or down to play
+softer. The badge shows the held hit’s velocity (1–127). Moving more than
+4 pixels before the fader opens keeps the normal note drag active.
+
+Hold a selected hit to adjust the whole selection by the same amount.
+Each hit stops at 1 or 127. **Note Vel**, the velocity lane and **Velocity
+Colors** update as you drag. Release to save one undoable edit or press
+**Escape** to cancel. The selection stays intact.
+
 ## Linked velocity lane
 
 **Note Vel** shows the selected hit’s velocity or the range across selected

@@ -11,6 +11,8 @@ import { gridBeats, type GridDivision, type GridModifier, type RenderedNote } fr
 import type { LunaAdapter } from '../luna/lunaAdapter';
 import { velocityColor } from './velocityMath';
 import { mountVelocityLane } from './velocityLane';
+import { openVelocityFader } from './inlineVelocityFader';
+import { armLongPress, endLongPress, escapeFader, moveLongPress, velocitiesToSave, selectOnClick, selectOnPointerDown } from './longPressVelocity';
 import { mountTransformBar } from './transformBar';
 import { mountInstrumentLabels } from './instrumentLabels';
 import { visibleRows } from './rowFilter';
@@ -29,6 +31,8 @@ type Gesture = {
   origin: Point;
   before: Set<string>;
   anchor?: Hit;
+  press?: { timer: number; x: number; y: number };
+  fader?: ReturnType<typeof openVelocityFader>;
   earliest: number;
   box?: ReturnType<typeof marquee>;
   delta: number;
@@ -366,6 +370,11 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       }
     }
     velocityLane.draw(width, stems, selected.size > 0);
+    if (gesture?.fader && gesture.anchor) {
+      gesture.fader.position(canvas.getBoundingClientRect(), {
+        x: pixel(gesture.anchor.beat), y: rowY(gesture.anchor.row) - top,
+      });
+    }
     if (gesture?.box) {
       const { x, y, width, height } = gesture.box;
       ctx.strokeStyle = '#FFBB00';
@@ -423,6 +432,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   });
 
   window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && escapeFader(gesture)) {
+      event.preventDefault();
+      return cancel();
+    }
     if (event.altKey || event.isComposing || event.defaultPrevented) return;
     for (const target of [event.target, document.activeElement]) {
       if (target instanceof HTMLElement && (target.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=range]), textarea, select') || target.isContentEditable)) return;
@@ -464,6 +477,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function finishGridGesture() {
     if (!gesture) return;
+    endLongPress(gesture);
     const { pointer } = gesture;
     gesture = undefined;
     if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
@@ -559,23 +573,38 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const origin = point(event);
     const row = yRow(origin.y);
     const anchor = hits.find(hit => hit.row === row && hitDiamond(origin, center(hit)));
-    if (anchor && event.shiftKey && selected.delete(anchor.id)) {
+    if (!selectOnPointerDown(selected, anchor?.id, event.shiftKey)) {
       lock.end();
       updateBar();
       return redraw();
     }
-    if (!event.shiftKey && (!anchor || !selected.has(anchor.id))) selected.clear();
-    if (anchor) selected.add(anchor.id);
     velocityLane.readout();
     let earliest = Infinity;
     for (const hit of hits) if (selected.has(hit.id)) earliest = Math.min(earliest, hit.start);
     canvas.setPointerCapture(event.pointerId);
     gesture = { pointer: event.pointerId, origin, anchor, earliest, before: new Set(selected), delta: 0 };
+    if (anchor && !event.shiftKey) {
+      const x = event.clientX, y = event.clientY;
+      armLongPress(gesture, anchor, hits, selected, x, y, openVelocityFader, draw);
+    }
     redraw();
   }, options);
 
+  function previewFader(fader: ReturnType<typeof openVelocityFader>, clientY: number) {
+    const result = fader.move(clientY);
+    previewVelocities = new Map(result.updates.map(note => [note.id, note.velocity]));
+    velocityLane.readout();
+    redraw();
+    return velocitiesToSave(result);
+  }
+
   function move(event: PointerEvent) {
     if (gesture?.pointer !== event.pointerId) return;
+    const fader = moveLongPress(gesture, event.clientX, event.clientY);
+    if (fader) {
+      previewFader(fader, event.clientY);
+      return;
+    }
     const p = point(event);
     const { anchor, origin, earliest, before } = gesture;
     if (anchor) {
@@ -598,12 +627,16 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   canvas.addEventListener('pointermove', move, options);
   canvas.addEventListener('pointerup', event => {
     if (gesture?.pointer !== event.pointerId) return;
+    if (gesture.fader) {
+      const updates = previewFader(gesture.fader, event.clientY);
+      if (!updates) previewVelocities = undefined;
+      finishGridGesture();
+      if (updates) void lock.commit(() => adapter.engine.setVelocities(updates)).then(velocityLane.readout);
+      return;
+    }
     move(event);
     const { delta, anchor } = gesture;
-    if (!delta && anchor && !event.shiftKey) {
-      selected.clear();
-      selected.add(anchor.id);
-    }
+    selectOnClick(selected, anchor?.id, event.shiftKey, delta);
     finishGridGesture();
     if (delta) lock.commit(() => adapter.engine.moveNotes([...selected], delta));
   }, options);
