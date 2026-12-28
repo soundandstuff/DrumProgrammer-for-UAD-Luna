@@ -591,6 +591,15 @@ it('accepts a redirect coalesced with a simultaneous hit at the same pitch', asy
   expect(midi.notes.items).toMatchObject([{ pitch: 66 }]);
 });
 
+it('keeps only live hits in the document after a move merges two notes', async () => {
+  const { engine, clip, midi } = await setup([42, 42], true);
+  const [first, second, incomplete] = engine.document.notes;
+  vi.spyOn(clip, 'addNotes').mockResolvedValueOnce(undefined);
+  await engine.moveNotes([second.id], -1);
+  expect(midi.notes.items).toMatchObject([{ pitch: 42 }, { pitch: 38 }]);
+  expect(engine.document.notes).toMatchObject([{ id: first.id }, { id: incomplete.id, durationBeats: 0 }]);
+});
+
 it('accepts a velocity edit when the first post-commit refresh still shows the old velocity', async () => {
   const { engine, midi } = await setup([42]);
   const before = midi.notes.items.map(note => ({ ...note }));

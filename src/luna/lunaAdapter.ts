@@ -639,7 +639,17 @@ export class LunaAdapter {
       }
       this.revision = revision;
       this.ids = bound;
-      this.snapshot = JSON.stringify(read(this.clips));
+      rows = read(this.clips);
+      this.snapshot = JSON.stringify(rows);
+      // A merged hit has no live row. Rebuild from the same rows used for the snapshot.
+      const liveIds = new Set(Object.values(bound));
+      if (notes.some(n => n.durationBeats > 0 && !liveIds.has(n.id))) {
+        const reconciled = new TrackEngine();
+        reconciled.loadFromClips(doc.trackId, rows.map(r => ({
+          ...r, id: bound[r.key], startBeats: r.tick / beat,
+        })), doc.map, doc);
+        return reconciled.document;
+      }
     } catch (error) {
       await this.restore(touched, before, doc.trackId, prior, ids, Array.from(additions.values()));
       if (variantId && this.variantStore.active(doc.trackId) === variantId)

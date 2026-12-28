@@ -76,12 +76,17 @@ export function mountMarkerLanes(main: HTMLElement, grid: HTMLCanvasElement, ada
     main.before(row);
     const clickBeat = (event: MouseEvent) =>
       Math.max(0, toBeat(main.scrollLeft + event.clientX - track.getBoundingClientRect().left));
+    let firstClickBeat: number | undefined;
     track.onclick = event => {
-      if (event.target === track && event.detail < 2)
-        void adapter.seekPlayhead(clickBeat(event)).catch(report);
+      if (event.target !== track || event.detail >= 2) return;
+      const beat = clickBeat(event);
+      // Follow can scroll the grid between clicks.
+      if (kind === 'drum' && event.detail === 1) firstClickBeat = beat;
+      void adapter.seekPlayhead(beat).catch(report);
     };
     if (kind === 'drum') track.ondblclick = event => {
-      if (event.target === track) add(clickBeat(event));
+      if (event.target === track) add(firstClickBeat ?? clickBeat(event));
+      firstClickBeat = undefined;
     };
 
     const toggle = document.querySelector<HTMLButtonElement>('#' + row.id + '-toggle')!;

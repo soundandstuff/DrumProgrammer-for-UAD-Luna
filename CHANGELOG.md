@@ -23,6 +23,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   updates note colors immediately, even with **Velocity Colors** off.
 - Closing a dropdown restores the spacebar playback shortcut.
 - Audition notes stop when you release the pointer outside the speaker button.
+- Imported ML Drums presets name the ordinary ride **Ride**, so ride notes
+  match when switching between an imported preset and a built-in map.
+- When LUNA merges simultaneous hits, the grid drops the merged duplicates
+  so it only shows hits that exist in LUNA.
+- Double-clicking a marker lane places the drum marker at the clicked beat
+  even if Follow scrolls the grid after the first click.
 
 ## [0.3.0] - 2026-12-28
 

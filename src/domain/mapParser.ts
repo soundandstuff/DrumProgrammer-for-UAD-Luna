@@ -117,7 +117,6 @@ export function midiToYamahaNote(midi: number): string {
 }
 
 function mlDrumsName(key: string): string {
-  if (key === 'Ride') return 'Ride Bow';
   return key.replace(/^Crash3Midi/, 'Crash3')
     .replace(/([a-z])([A-Z]|\d+)/g, '$1 $2')
     .replace(/(\d|[LR])(?=[A-Z])/g, '$1 ')

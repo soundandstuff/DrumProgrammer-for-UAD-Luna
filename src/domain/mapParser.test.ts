@@ -88,7 +88,7 @@ it('imports ML Drums keys in file order and pairs alternatives even before the p
   expect(map).toMatchObject({ name: 'Rock & Roll #1', vendor: 'ML Sound Lab', entries: [
     { name: 'Hi-Hat Closed Tip Alternative', note: 'F#3', alternative: true },
     { name: 'Hi-Hat Closed Tip', note: 'F#1' }, { name: 'Kick', note: 'C1' },
-    { name: 'Ride Bow', alternative: false }, { name: 'Hi-Hat Semi-Open 2' },
+    { name: 'Ride', alternative: false }, { name: 'Hi-Hat Semi-Open 2' },
     { name: 'Crash 3' }, { name: 'China R Choke' },
   ] });
   expect(preferredMidi(map, map.entries[0].articulationId)).toBe(42);
