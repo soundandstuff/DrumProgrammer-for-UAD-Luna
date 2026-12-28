@@ -31,7 +31,7 @@ export class VariantStore {
     const watchFields = () => {
       fields.forEach(stop => stop());
       fields = (this.store.records.value ?? []).flatMap(key =>
-        (key.startsWith('active:') ? ['active'] : ['variant', 'name', 'meta'])
+        (key.startsWith('active:') ? ['active'] : ['variant', 'name', 'rating', 'notes'])
           .map(field => this.store.value(key, field).onChange(listener)));
     };
     watchFields();
@@ -50,10 +50,11 @@ export class VariantStore {
     const v = this.read(track + ':' + id, 'variant');
     if (v?.trackUid === track && v.id === id && v.doc?.trackId === track && v.clips) {
       const name = this.read(track + ':' + id, 'name');
-      const meta = this.read(track + ':' + id, 'meta');
+      const rating = this.read(track + ':' + id, 'rating');
+      const notes = this.read(track + ':' + id, 'notes');
       if (typeof name === 'string') v.name = name;
-      if (Number.isInteger(meta?.rating) && meta.rating >= 0 && meta.rating <= 5) v.rating = meta.rating;
-      if (typeof meta?.notes === 'string') v.notes = meta.notes;
+      if (Number.isInteger(rating) && rating >= 0 && rating <= 5) v.rating = rating;
+      if (typeof notes === 'string') v.notes = notes;
       return v;
     }
   }
@@ -88,13 +89,12 @@ export class VariantStore {
     return this.setField(track, id, 'name', JSON.stringify(name));
   }
 
-  async setMeta(track: string, id: string, meta: VariantMeta) {
-    const current = this.get(track, id);
-    if (!current) return;
-    const { rating, notes } = { ...current, ...meta };
+  // Rating and notes are separate fields so concurrent windows can't overwrite each other's edit.
+  async setMeta(track: string, id: string, { rating, notes }: VariantMeta) {
     if (rating !== undefined && (!Number.isInteger(rating) || rating < 0 || rating > 5))
       throw new Error('Expected a rating from 0 to 5');
-    await this.setField(track, id, 'meta', JSON.stringify({ rating, notes }));
+    if (rating !== undefined) await this.setField(track, id, 'rating', JSON.stringify(rating));
+    if (notes !== undefined) await this.setField(track, id, 'notes', JSON.stringify(notes));
   }
 
   // Keep edits independent of any concurrent MIDI snapshot write.

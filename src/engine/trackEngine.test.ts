@@ -134,6 +134,22 @@ it('persists independent instrument names per track and clears whitespace overri
   expect(engine.customNames).toEqual({ 'articulation:kick:alternative': 'Spare', 'pitch:120': 'Extra' });
 });
 
+it('adopts a map copy without changing alternative pitches', async () => {
+  const gm = getBuiltInMap('gm')!;
+  const rows = [35, 36].map((pitch, i) => ({
+    id: String(i), clipId: 'c', pitch, channel: 9, muted: false,
+    startBeats: i, velocity: 80, durationBeats: 0.1,
+  }));
+  const commit = vi.fn(async () => {});
+  const engine = new TrackEngine(commit);
+  engine.loadFromClips('kit', rows, gm);
+  const copy = { ...gm, id: 'custom-copy', name: 'Copy', vendor: 'Custom' };
+  await engine.adoptMapCopy(copy);
+  expect(engine.activeMapId).toBe(copy.id);
+  expect(commit).toHaveBeenCalledWith('Copy map', expect.anything(), null);
+  expect(engine.getRenderedNotes().map(n => n.pitch)).toEqual([35, 36]);
+});
+
 it('confirms an imported source without writing MIDI or collapsing alternative pitches', async () => {
   const gm = getBuiltInMap('gm')!;
   const custom = { ...getBuiltInMap('ml-drums')!, id: 'custom' };

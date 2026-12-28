@@ -503,6 +503,11 @@ it('saves version notes and ratings separately from live MIDI snapshots', async 
   expect(JSON.parse(String(snapshot.value))).not.toHaveProperty('rating');
   await adapter.updateVariantMeta(second.id, { rating: 0 });
   expect(adapter.variants[1]).toMatchObject({ notes: 'Tighter hats', rating: 0 });
+  await Promise.all([
+    adapter.updateVariantMeta(second.id, { notes: 'Looser kick' }),
+    adapter.updateVariantMeta(second.id, { rating: 5 }),
+  ]);
+  expect(adapter.variants[1]).toMatchObject({ notes: 'Looser kick', rating: 5 });
 });
 
 it('keeps a newer snapshot saved by another window while renaming a variant', async () => {

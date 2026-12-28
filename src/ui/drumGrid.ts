@@ -229,7 +229,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       maps = [...maps, created];
       updatePicker();
       updateSource();
-      if (target === adapter.trackId) await engine.requestMapSwitch(created);
+      if (target === adapter.trackId) await engine.adoptMapCopy(created);
     }), options.signal);
   const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal);
   function clearPreview() {
