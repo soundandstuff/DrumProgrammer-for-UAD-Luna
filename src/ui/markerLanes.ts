@@ -1,9 +1,8 @@
 import type { DrumMarker, LunaAdapter, SessionMarker } from '../luna/lunaAdapter';
-import { loopBeat, type LoopSnap } from './gridMath';
+import { chipLefts, loopBeat, minChipWidth, type LoopSnap } from './gridMath';
 
 type Marker = SessionMarker | DrumMarker;
 type Chip = { element: HTMLElement; label: HTMLButtonElement; beat: number };
-const minChipWidth = 16;
 
 export function mountMarkerLanes(main: HTMLElement, grid: HTMLCanvasElement, adapter: LunaAdapter,
                                  toBeat: (pixel: number) => number, pixel: (beat: number) => number,
@@ -118,24 +117,32 @@ export function mountMarkerLanes(main: HTMLElement, grid: HTMLCanvasElement, ada
       }
     }
 
+    function layout(toX: (beat: number) => number) {
+      const sorted = [...chips.values()].sort((a, b) => a.beat - b.beat);
+      return { sorted, lefts: chipLefts(sorted.map(chip => toX(chip.beat))) };
+    }
+
     function draw(width: number) {
       if (!visible) return;
       controls.style.flexBasis = grid.getBoundingClientRect().left - row.getBoundingClientRect().left + 'px';
       track.style.width = width + 'px';
-      // Nudge chips that would start inside the previous one and clip that one to the gap,
-      // so every marker keeps a clickable sliver; hovering a chip shows it whole.
-      let previous: Chip | undefined, previousLeft = -Infinity;
-      for (const chip of [...chips.values()].sort((a, b) => a.beat - b.beat)) {
-        const left = Math.max(pixel(chip.beat), previousLeft + minChipWidth);
-        chip.element.style.left = left + 'px';
-        chip.element.style.maxWidth = '';
-        if (previous) previous.element.style.maxWidth = left - previousLeft + 'px';
-        previous = chip;
-        previousLeft = left;
-      }
+      // Clip each chip to the gap before the next one, so every marker keeps a clickable
+      // sliver; hovering a chip shows it whole.
+      const { sorted, lefts } = layout(pixel);
+      sorted.forEach((chip, i) => {
+        chip.element.style.left = lefts[i] + 'px';
+        chip.element.style.maxWidth = i + 1 < lefts.length ? lefts[i + 1] - lefts[i] + 'px' : '';
+      });
     }
 
-    return { row, controls, track, update, draw, get end() { return visible ? end : 0; } };
+    // Content x of the last chip's clickable sliver after nudging, so scrolling can reach it.
+    function endPixel(toX: (beat: number) => number) {
+      if (!visible || chips.size === 0) return 0;
+      const { lefts } = layout(toX);
+      return lefts[lefts.length - 1] + minChipWidth;
+    }
+
+    return { row, controls, track, update, draw, endPixel, get end() { return visible ? end : 0; } };
   }
 
   const session = lane('session', 'Session');
@@ -173,6 +180,7 @@ export function mountMarkerLanes(main: HTMLElement, grid: HTMLCanvasElement, ada
   return {
     rows: [session.row, drum.row],
     get end() { return Math.max(session.end, drum.end); },
+    endPixel: (toX: (beat: number) => number) => Math.max(session.endPixel(toX), drum.endPixel(toX)),
     draw(width: number) { session.draw(width); drum.draw(width); },
   };
 }

@@ -4,6 +4,13 @@ export const rowY = (row: number) => (row + 0.5) * rowHeight;
 export const yRow = (y: number) => Math.floor(y / rowHeight);
 export const beatX = (beat: number, zoom: number) => radius + beat * zoom;
 export const xBeat = (x: number, zoom: number) => (x - radius) / zoom;
+export const minChipWidth = 16;
+
+/** Nudges each chip at a sorted pixel to start at least minChipWidth after the previous one. */
+export function chipLefts(pixels: number[]) {
+  let previous = -Infinity;
+  return pixels.map(pixel => previous = Math.max(pixel, previous + minChipWidth));
+}
 
 export function zoomScrollLeft(scrollLeft: number, viewportWidth: number, oldZoom: number, newZoom: number, pinStart = true) {
   if ((pinStart && scrollLeft <= 0) || viewportWidth <= 0) return 0;

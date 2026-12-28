@@ -384,7 +384,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       sessionLoop.stopBeats > sessionLoop.startBeats ? sessionLoop.stopBeats : 0);
     const labelWidth = labels.offsetWidth;
     const visibleEnd = main.scrollLeft + (main.clientWidth - labelWidth);
-    extent.style.width = labelWidth + Math.max(minWidth, visibleEnd, x(lastBeat + 4)) + 'px';
+    extent.style.width = labelWidth + Math.max(minWidth, visibleEnd, x(lastBeat + 4), markers.endPixel(x) + 4 * zoom) + 'px';
   }
 
   function setZoom(value: number, cursor?: number, pinStart = false) {
