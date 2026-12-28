@@ -4,6 +4,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Drum Map Catalog** (PR #21) expands the built-in selection to 100 maps
+  grouped by vendor. The source picker shows the five best matches first.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

@@ -52,6 +52,12 @@ button, select {
   height: var(--luna-list-size-row-height);
 }
 
+optgroup, option {
+  color: inherit;
+  font: inherit;
+  background: var(--luna-list-color-column-header);
+}
+
 button {
   display: block;
   text-align: left;

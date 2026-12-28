@@ -100,6 +100,9 @@ each move before dragging again. Use LUNA undo to revert.
 
 ## Switching drum maps
 
+The built-in catalog includes 100 drum maps grouped by vendor. The source
+picker lists the five best matches first.
+
 When you first open a track with MIDI notes, choose the library that created
 the part. The percentage shows how many distinct pitches each built-in or
 imported map covers. A recognized instrument helps break ties. Several maps
@@ -288,6 +291,11 @@ as `(VST3)` and `(AU)`. Unknown names return `undefined`.
 | `ml-drums` | ML Drums, ML Drums Free |
 | `sd3` | Superior Drummer 3 |
 | `ggd-mm2` | GGD Modern and Massive 2, GGD Modern & Massive 2 |
+| `addictive-drums-2` | Addictive Drums 2 |
+| `toontrack-ezdrummer-2` | EZdrummer 2 |
+| `toontrack-ezdrummer-3` | EZdrummer 3 |
+| `steven-slate-drums-ssd5` | Steven Slate Drums 5, SSD5 |
+| `bfd3-drums` | BFD3 |
 
 The SD3 map uses Core defaults. Cymbal assignments depend on the loaded kit.
 

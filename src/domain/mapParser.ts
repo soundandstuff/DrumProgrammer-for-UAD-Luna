@@ -28,19 +28,23 @@ function entry(row: unknown, path: string, seen: Set<number>): DrumMapEntry {
   if (seen.has(midi)) throw new Error(`${path}.midi: duplicate MIDI value ${midi}`);
   seen.add(midi);
 
+  return drumMapEntry(name, note, midi);
+}
+
+export function drumMapEntry(name: string, note: string, midi: number): DrumMapEntry {
   const label = name.trim();
   const base = label.replace(/\s+Alternative$/, '');
   const articulationId = base.toLowerCase().replace(/\s+/g, ' ');
   return { name, note, midi, articulationId, alternative: base !== label };
 }
 
-type MapMetadata = Pick<DrumMap, 'id' | 'name'>;
+type MapMetadata = Pick<DrumMap, 'id' | 'name' | 'vendor'>;
 
 function metadata(value: unknown, path: string): MapMetadata {
-  const { id, name } = (value ?? {}) as Record<string, unknown>;
+  const { id, name, vendor } = (value ?? {}) as Record<string, unknown>;
   if (typeof id !== 'string' || !id.trim()) throw new Error(`${path}.id: expected a non-empty string`);
   if (typeof name !== 'string' || !name.trim()) throw new Error(`${path}.name: expected a non-empty string`);
-  return { id, name };
+  return typeof vendor === 'string' && vendor.trim() ? { id, name, vendor } : { id, name };
 }
 
 export function parseDrumMapCsv(text: string, info: MapMetadata): DrumMap {

@@ -11,6 +11,7 @@ export interface DrumMapEntry {
 export interface DrumMap {
   id: string;
   name: string;
+  vendor?: string;
   entries: DrumMapEntry[];
 }
 
