@@ -244,13 +244,13 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     sliders.forEach(slider => slider.cancel());
   }
 
-  function update(next: View, forceTrack = false) {
+  function update(next: View, forceScope?: 'Track' | 'Selection') {
     const automatic = autoScope(next, signature);
     if (automatic) {
       signature = automatic.signature;
       kind.value = automatic.kind;
     }
-    if (forceTrack) kind.value = 'Track';
+    if (forceScope) kind.value = forceScope;
     const chosen = automatic?.kind === 'Clips' ? next.lunaSelectedClips
       : new Set(view?.trackId === next.trackId ? checked().map(clip => clip.value) : []);
     view = next;
@@ -288,7 +288,7 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     bar.remove();
   }
   function selectTrackScope(next = view) {
-    update(next, true);
+    update(next, 'Track');
   }
   return { update, selectTrackScope, cancel, setDisabled, dispose };
 }

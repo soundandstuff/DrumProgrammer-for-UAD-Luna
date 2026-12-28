@@ -1,19 +1,31 @@
 import type { LunaAdapter } from '../luna/lunaAdapter';
+import { loopBeat, resizeLoop, type LoopRange, type LoopSnap } from './gridMath';
+
+type Drag = { kind: 'seek' }
+  | { kind: 'draw'; anchor: number; snap?: LoopSnap }
+  | { kind: 'start' | 'stop'; loop: LoopRange; snap?: LoopSnap };
 
 export function mountRuler(main: HTMLElement, grid: HTMLCanvasElement, lane: HTMLElement,
                            adapter: LunaAdapter, toBeat: (pixel: number) => number,
-                           pixel: (beat: number) => number, report: (error: unknown) => void, signal: AbortSignal) {
+                           pixel: (beat: number) => number, getSnap: () => LoopSnap | undefined,
+                           onLoopPreview: () => void,
+                           report: (error: unknown) => void, signal: AbortSignal) {
   const row = document.createElement('div');
   row.id = 'ruler';
-  row.innerHTML = `<button title="Play From Stop Location On/Off">Play From Stop</button>
-    <canvas aria-label="Bars and beats" title="Click or drag to move the playhead"></canvas>
+  row.innerHTML = `<div class="controls">
+      <button title="Play From Stop Location On/Off">Play From Stop</button>
+      <button title="Toggle session looping">Loop</button>
+    </div>
+    <canvas aria-label="Bars and beats" title="Drag the top strip or Shift-drag to set a loop. Drag below to seek."></canvas>
     <div id="playhead" hidden></div>`;
   main.before(row);
-  const toggle = row.querySelector('button')!;
+  const controls = row.querySelector<HTMLElement>('.controls')!;
+  const [toggle, loopToggle] = controls.querySelectorAll('button');
   const canvas = row.querySelector('canvas')!;
   const ctx = canvas.getContext('2d')!;
   const head = row.querySelector<HTMLElement>('#playhead')!;
-  let pointer: number | undefined;
+  let drag: (Drag & { pointer: number; origin: number }) | undefined;
+  let loopPreview: LoopRange | undefined;
   let preview: number | undefined;
   let pending: number | undefined;
   let sending = false;
@@ -27,6 +39,7 @@ export function mountRuler(main: HTMLElement, grid: HTMLCanvasElement, lane: HTM
   }
 
   function updateToggle() {
+    loopToggle.setAttribute('aria-pressed', String(adapter.loopRange.active));
     const enabled = adapter.playFromStopLocation;
     toggle.disabled = !adapter.hasPlayFromStopLocation;
     toggle.setAttribute('aria-pressed', String(enabled === true));
@@ -35,6 +48,11 @@ export function mountRuler(main: HTMLElement, grid: HTMLCanvasElement, lane: HTM
   toggle.addEventListener('click', () => {
     void adapter.setPlayFromStopLocation(!adapter.playFromStopLocation).catch(report).finally(updateToggle);
   }, { signal });
+
+  function toggleLoop() {
+    void adapter.setLooping(!adapter.loopRange.active).catch(report).finally(updateToggle);
+  }
+  loopToggle.addEventListener('click', toggleLoop, { signal });
 
   // Keep only the latest request while LUNA confirms the previous play start.
   async function flush() {
@@ -50,42 +68,115 @@ export function mountRuler(main: HTMLElement, grid: HTMLCanvasElement, lane: HTM
     } finally {
       sending = false;
       if (!signal.aborted && pending !== undefined && !frame) frame = requestAnimationFrame(flush);
-      if (pointer === undefined && pending === undefined) {
+      if (drag?.kind !== 'seek' && pending === undefined) {
         preview = undefined;
         position();
       }
     }
   }
 
-  function seek(event: PointerEvent) {
+  function hitTest(event: MouseEvent) {
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const strip = event.clientY - rect.top <= 11;
+    const loop = adapter.loopRange;
+    const start = pixel(loop.startBeats), stop = pixel(loop.stopBeats);
+    const valid = loop.stopBeats > loop.startBeats;
+    const left = Math.abs(x - start), right = Math.abs(x - stop);
+    const kind: Drag['kind'] = event.shiftKey ? 'draw'
+      : valid && Math.min(left, right) <= 6 ? (left <= right ? 'start' : 'stop')
+      : strip ? 'draw' : 'seek';
+    return { kind, inside: valid && strip && x >= start && x <= stop };
+  }
+
+  function pointerBeat(event: PointerEvent) {
     const offset = event.clientX - canvas.getBoundingClientRect().left;
-    pending = preview = Math.max(0, toBeat(main.scrollLeft + offset));
+    return Math.max(0, toBeat(main.scrollLeft + offset));
+  }
+
+  function seek(event: PointerEvent) {
+    pending = preview = pointerBeat(event);
     position();
   }
 
+  function draggedLoop(event: PointerEvent) {
+    if (!drag || drag.kind === 'seek' || Math.abs(event.clientX - drag.origin) < 4) return;
+    const beat = pointerBeat(event);
+    if (drag.kind !== 'draw') return resizeLoop(drag.loop, drag.kind, beat, drag.snap);
+    const current = loopBeat(beat, drag.snap);
+    if (current === drag.anchor) return;
+    return { active: true, startBeats: Math.min(drag.anchor, current), stopBeats: Math.max(drag.anchor, current) };
+  }
+
+  function previewLoop(range?: LoopRange) {
+    if (loopPreview === range) return;
+    loopPreview = range;
+    onLoopPreview();
+  }
+
+  async function commitLoop(loop: LoopRange, enable: boolean) {
+    previewLoop(loop);
+    try {
+      await adapter.setLoop(loop.startBeats, loop.stopBeats);
+      if (enable && !adapter.loopRange.active) await adapter.setLooping(true);
+    } finally {
+      // Keep the preview until confirmation, unless a newer gesture has replaced it.
+      if (!signal.aborted && loopPreview === loop) previewLoop();
+    }
+  }
+
+  canvas.addEventListener('dblclick', event => {
+    if (hitTest(event).inside) toggleLoop();
+  }, { signal });
   canvas.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || pointer !== undefined) return;
-    pointer = event.pointerId;
-    canvas.setPointerCapture(pointer);
-    seek(event);
+    if (event.button !== 0 || drag) return;
+    const { kind } = hitTest(event);
+    const base = { pointer: event.pointerId, origin: event.clientX };
+    canvas.setPointerCapture(event.pointerId);
+    if (kind === 'seek') {
+      drag = { ...base, kind };
+      seek(event);
+    } else {
+      const snap = getSnap();
+      drag = kind === 'draw'
+        ? { ...base, kind, snap, anchor: loopBeat(pointerBeat(event), snap) }
+        : { ...base, kind, snap, loop: adapter.loopRange };
+    }
   }, { signal });
   canvas.addEventListener('pointermove', event => {
-    if (pointer !== event.pointerId) return;
+    if (!drag) {
+      const { kind } = hitTest(event);
+      canvas.style.cursor = kind === 'seek' ? 'pointer' : kind === 'draw' ? 'crosshair' : 'ew-resize';
+      return;
+    }
+    if (drag.pointer !== event.pointerId) return;
+    if (drag.kind !== 'seek') return previewLoop(draggedLoop(event));
     seek(event);
     if (!frame && !sending) frame = requestAnimationFrame(flush);
   }, { signal });
   canvas.addEventListener('pointerup', event => {
-    if (pointer !== event.pointerId) return;
-    seek(event);
-    pointer = undefined;
-    cancelAnimationFrame(frame);
-    void flush();
+    if (drag?.pointer !== event.pointerId) return;
+    const { kind } = drag;
+    const loop = draggedLoop(event);
+    drag = undefined;
+    if (kind === 'seek') {
+      seek(event);
+      cancelAnimationFrame(frame);
+      void flush();
+    } else if (loop) {
+      void commitLoop(loop, kind === 'draw').catch(report);
+    } else {
+      previewLoop();
+    }
   }, { signal });
 
   function cancel() {
-    if (pointer === undefined) return;
+    if (!drag) return;
+    const { pointer } = drag;
+    drag = undefined;
     if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
-    pointer = pending = preview = undefined;
+    previewLoop();
+    pending = preview = undefined;
     cancelAnimationFrame(frame);
     frame = 0;
     position();
@@ -98,11 +189,11 @@ export function mountRuler(main: HTMLElement, grid: HTMLCanvasElement, lane: HTM
     row.remove();
   }, { once: true });
 
-  function draw(viewWidth: number, beats: number[], bars: number[]) {
+  function draw(viewWidth: number, beats: number[], bars: number[], loop: LoopRange) {
     width = viewWidth;
     const scale = devicePixelRatio, height = canvas.clientHeight;
     const rect = row.getBoundingClientRect();
-    toggle.style.flexBasis = grid.getBoundingClientRect().left - rect.left + 'px';
+    controls.style.flexBasis = grid.getBoundingClientRect().left - rect.left + 'px';
     canvas.style.width = width + 'px';
     head.style.height = lane.getBoundingClientRect().bottom - rect.top + 'px';
     position();
@@ -124,7 +215,6 @@ export function mountRuler(main: HTMLElement, grid: HTMLCanvasElement, lane: HTM
       ctx.fillText(label, x + 4, 18);
       nextLabel = x + ctx.measureText(label).width + 9;
     }
-    const loop = adapter.loopRange;
     if (loop.stopBeats > loop.startBeats) {
       const from = pixel(loop.startBeats), to = pixel(loop.stopBeats);
       ctx.fillStyle = loop.active ? '#FFBB00' : '#897D5C';
@@ -135,5 +225,9 @@ export function mountRuler(main: HTMLElement, grid: HTMLCanvasElement, lane: HTM
   }
 
   updateToggle();
-  return { row, draw, position, updateToggle };
+  return {
+    row, draw, position, updateToggle,
+    get loopPreview() { return loopPreview; },
+    isDragging: () => !!drag || preview !== undefined,
+  };
 }

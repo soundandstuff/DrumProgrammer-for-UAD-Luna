@@ -4,14 +4,14 @@ import { detectBestSourceMap } from '../domain/remapper';
 import { BUILT_IN_MAPS } from '../domain/builtInMaps';
 import type { MapStore } from '../luna/mapStore';
 import { mountRemapPanel } from './remapPanel';
-import type { GridModifier, RenderedNote } from '../domain/transform';
+import { gridBeats, type GridDivision, type GridModifier, type RenderedNote } from '../domain/transform';
 import type { LunaAdapter } from '../luna/lunaAdapter';
 import { velocityColor } from './velocityMath';
 import { mountVelocityLane } from './velocityLane';
 import { mountTransformBar } from './transformBar';
 import { mountInstrumentLabels } from './instrumentLabels';
 import { visibleRows } from './rowFilter';
-import { beatX, dragDelta, hitDiamond, marquee, radius, rowHeight, rowY, xBeat, yRow, zoomScrollLeft, zoomScrollLeftAt, type Point } from './gridMath';
+import { beatX, dragDelta, followScrollLeft, hitDiamond, marquee, radius, rowHeight, rowY, xBeat, yRow, zoomScrollLeft, zoomScrollLeftAt, type Point } from './gridMath';
 
 type Owner = 'grid' | 'velocity' | 'slider' | 'rename';
 export type EditLock = {
@@ -40,6 +40,11 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const extent = document.getElementById('extent')!;
   const input = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!;
   let zoom = 96;
+  const followButton = document.querySelector<HTMLButtonElement>('#follow')!;
+  const followKey = 'drum-programmer.follow-playhead';
+  let follow = true;
+  try { follow = localStorage.getItem(followKey) !== 'false'; } catch {}
+  followButton.setAttribute('aria-pressed', String(follow));
   const colors = input('velocity-colors');
   const colorsKey = 'drum-programmer.velocity-colors';
   try { colors.checked = localStorage.getItem(colorsKey) === 'true'; } catch {}
@@ -133,7 +138,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     source.disabled = picker.disabled = remap.panel.disabled = blocking();
   }
 
-  const lock: EditLock = {
+  const lock: EditLock & { readonly active: boolean } = {
+    get active() { return blocking(); },
     begin(source) {
       if (blocking()) return false;
       // Hit-test the lane against the latest viewport and selection.
@@ -245,21 +251,43 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   let viewportLeft = 0;
   const pixel = (beats: number) => Math.round((x(beats) - viewportLeft) * devicePixelRatio) / devicePixelRatio;
-  const ruler = mountRuler(main, canvas, velocityLane.lane, adapter, beat, pixel, report, options.signal);
-  let loop = adapter.loopRange;
+  function getSnap() {
+    if (!input('snap').checked) return;
+    return { step: gridBeats(division.value as GridDivision, modifier.value as GridModifier), lines };
+  }
+
+  const ruler = mountRuler(main, canvas, velocityLane.lane, adapter, beat, pixel, getSnap, draw,
+    report, options.signal);
+  let sessionLoop = adapter.loopRange;
   let preference = adapter.playFromStopLocation;
+  let lastPlayheadBeats = adapter.playheadBeats;
 
   function transportChanged() {
-    // Location pushes only move the overlay. Leave the note canvases untouched during playback.
-    ruler.position();
-    if (preference !== adapter.playFromStopLocation) {
+    const next = adapter.loopRange;
+    if (preference !== adapter.playFromStopLocation || next.active !== sessionLoop.active) {
       preference = adapter.playFromStopLocation;
       ruler.updateToggle();
     }
-    const next = adapter.loopRange;
-    if (next.active !== loop.active || next.startBeats !== loop.startBeats || next.stopBeats !== loop.stopBeats) {
-      loop = next;
+    if (next.active !== sessionLoop.active || next.startBeats !== sessionLoop.startBeats
+        || next.stopBeats !== sessionLoop.stopBeats) {
+      sessionLoop = next;
       resize();
+    }
+
+    const playhead = adapter.playheadBeats;
+    if (playhead === lastPlayheadBeats) return;
+    lastPlayheadBeats = playhead;
+    ruler.position();
+    if (!follow || lock.active || ruler.isDragging()) return;
+    const width = main.clientWidth - labels.offsetWidth;
+    const playheadX = x(playhead);
+    // Grow in pages beyond the last hit, avoiding a layout change on every tick.
+    if (playhead > end && playheadX >= main.scrollLeft + width - 24) updateExtent(playheadX + width);
+    const left = followScrollLeft(playheadX, main.scrollLeft, width,
+      main.scrollWidth - main.clientWidth, adapter.isPlaying);
+    if (left !== null && left !== main.scrollLeft) {
+      main.scrollLeft = left;
+      draw();
     }
   }
 
@@ -281,7 +309,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     ctx.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
     const start = beat(left), stop = beat(left + width);
     const beats = adapter.gridLines(start, stop, 'beat'), bars = adapter.gridLines(start, stop, 'bar');
-    ruler.draw(width, beats, bars);
+    const loop = ruler.loopPreview ?? sessionLoop;
+    ruler.draw(width, beats, bars, loop);
     function vertical(ticks: number[], color: string) {
       ctx.fillStyle = color;
       for (const tick of ticks) ctx.fillRect(left + pixel(tick), top, 1, height);
@@ -348,7 +377,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   let scrollBeforeZoom = 0;
 
   function updateExtent(minWidth = 0) {
-    const lastBeat = Math.max(end, loop.stopBeats > loop.startBeats ? loop.stopBeats : 0);
+    const lastBeat = Math.max(end, adapter.playheadBeats,
+      sessionLoop.stopBeats > sessionLoop.startBeats ? sessionLoop.stopBeats : 0);
     const labelWidth = labels.offsetWidth;
     const visibleEnd = main.scrollLeft + (main.clientWidth - labelWidth);
     extent.style.width = labelWidth + Math.max(minWidth, visibleEnd, x(lastBeat + 4)) + 'px';
@@ -384,10 +414,20 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   });
 
   window.addEventListener('keydown', event => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.defaultPrevented) return;
-    const target = event.target;
-    if (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)) return;
+    if (event.altKey || event.isComposing || event.defaultPrevented) return;
+    for (const target of [event.target, document.activeElement]) {
+      if (target instanceof HTMLElement && (target.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=range]), textarea, select') || target.isContentEditable)) return;
+    }
     const key = event.key.toLowerCase();
+    if (event.metaKey || event.ctrlKey) {
+      if (key !== 'a' || lock.active) return;
+      event.preventDefault();
+      selected.clear();
+      for (const hit of hits) selected.add(hit.id);
+      updateBar(view => transforms.update(view, selected.size ? 'Selection' : undefined));
+      draw();
+      return;
+    }
     if (key !== 't' && key !== 'z') return;
     event.preventDefault();
     setZoom(key === 't' ? zoom * 1.25 : zoom / 1.25);
@@ -572,6 +612,11 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   document.addEventListener('visibilitychange', zoomSlider.cancel, options);
   document.addEventListener('visibilitychange', cancel, options);
   main.addEventListener('scroll', draw, options);
+  followButton.addEventListener('click', () => {
+    follow = !follow;
+    followButton.setAttribute('aria-pressed', String(follow));
+    try { localStorage.setItem(followKey, String(follow)); } catch {}
+  }, options);
   colors.addEventListener('change', () => {
     try { localStorage.setItem(colorsKey, String(colors.checked)); } catch {}
     draw();

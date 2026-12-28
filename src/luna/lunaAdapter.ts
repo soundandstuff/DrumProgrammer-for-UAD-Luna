@@ -97,6 +97,16 @@ export class LunaAdapter {
     };
   }
 
+  async setLoop(startBeats: number, stopBeats: number): Promise<void> {
+    if (stopBeats <= startBeats) return;
+    await this.session.transport.setLoop(Math.max(0, Math.round(startBeats * beat)),
+      Math.max(0, Math.round(stopBeats * beat)));
+  }
+
+  async setLooping(enabled: boolean): Promise<void> {
+    await this.session.transport.looping.set(enabled);
+  }
+
   async seekPlayhead(beats: number): Promise<void> {
     await this.session.transport.setPlayStart(Math.max(0, Math.round(beats * beat)));
   }
