@@ -12,6 +12,19 @@ Turn on **Velocity Colors** to use the velocity lane’s color scale for the
 diamonds. Selected hits then have a white outline. The editor remembers this
 preference locally when browser storage is available.
 
+Press **T** to zoom in or **Z** to zoom out around the center beat.
+Hold **Option (Alt)** and scroll over the grid or velocity lane to zoom
+around the beat under the pointer.
+
+The playhead follows LUNA across the bar ruler, grid and velocity lane.
+Click or drag on the ruler to move it without changing the loop marks.
+The ruler shows the loop range in amber when looping is on and in a muted
+color when it’s off. Shading and boundary lines mark the same range behind the hits.
+
+**Play From Stop** switches LUNA’s **Play From Stop Location** preference
+on or off. When it’s on, playback resumes where you stopped. Changes in
+LUNA also update the button.
+
 Hold the speaker icon at the right of a row to audition its note. With the icon focused, hold
 Space or Enter. Release to stop.
 
@@ -115,7 +128,7 @@ as one edit in LUNA.
 Notes with a missing note-off or zero length keep their timing and pitch.
 Velocity and mute edits still apply.
 
-Click a slider to jump to a value or drag to adjust it. **Zoom** keeps the
+Click a slider to jump to a value or drag to adjust it. The **Zoom** slider keeps the
 grid and velocity lane aligned. It anchors the left edge at the start and
 the center beat after you scroll. Transform sliders save once on release, even outside
 the slider. If the window loses focus during a drag, the previous value
@@ -331,3 +344,4 @@ mute undo step. Incomplete notes cannot be rewritten.
 | 10 | Source library confirmation, slider release fixes, live velocity values, colored stems and floating window support |
 | 11 | Session save fixes, group velocity editing, synchronized zoom, custom sliders and optional velocity colors |
 | 13 | Live diamond colors, bipolar velocity humanization, compact clip picker and track scope shortcut |
+| 15 | Keyboard and pointer zoom, interactive bar ruler, session loop display and Play From Stop sync |

@@ -182,17 +182,51 @@ main {
 }
 
 /* Anchor the viewport at the scrollport origin. Only drawing applies scrollLeft. */
-#viewport canvas, #playhead {
+#viewport canvas {
   position: absolute;
   left: var(--label-width);
 }
 
 canvas { display: block; touch-action: none; }
+#ruler {
+  display: flex;
+  position: relative;
+  flex: none;
+  background: var(--luna-list-color-column-header);
+  border-bottom: 1px solid var(--luna-list-color-border);
+}
+#ruler button {
+  flex: none;
+  min-width: 0;
+  text-align: center;
+  cursor: pointer;
+}
+#ruler button[aria-pressed=true] {
+  color: var(--luna-list-color-current);
+  background: var(--luna-list-color-list-body);
+}
+#ruler button:disabled { opacity: 0.45; cursor: default; }
+#ruler canvas { flex: none; height: 26px; cursor: ew-resize; }
+
+/* One overlay spans the ruler, grid and velocity lane. */
 #playhead {
+  position: absolute;
+  left: var(--label-width);
   top: 0;
+  z-index: 1;
   width: 1px;
   background: var(--luna-list-color-current);
   pointer-events: none;
+}
+
+#playhead::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  width: 11px;
+  height: 12px;
+  background: inherit;
+  clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
 }
 
 #velocity {

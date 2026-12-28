@@ -32,6 +32,46 @@ async function setup(pitches = [42, 120], incomplete = false) {
   return { adapter, engine: adapter.engine, mock, client, session, track, midi: clip.midi };
 }
 
+it('seeks in session ticks without moving the subscribed loop range', async () => {
+  const { adapter, session } = await setup();
+  const transport = session.transport, beat = Luna.TICKS_PER_BEAT;
+  const changed = vi.fn();
+  const stop = adapter.onTransportChange(changed);
+  await transport.setLoop(beat, 5 * beat);
+  await transport.looping.set(true);
+  await session.client.settled();
+  expect(changed).toHaveBeenCalled();
+  expect(adapter.loopRange).toEqual({ active: true, startBeats: 1, stopBeats: 5 });
+  const seek = vi.spyOn(transport, 'setPlayStart');
+  await adapter.seekPlayhead(1.25);
+  expect(seek).toHaveBeenCalledWith(Math.round(1.25 * beat));
+  expect(adapter.playheadBeats).toBeCloseTo(1.25);
+  await adapter.seekPlayhead(-1);
+  expect(seek).toHaveBeenLastCalledWith(0);
+  expect(adapter.loopRange).toEqual({ active: true, startBeats: 1, stopBeats: 5 });
+  stop();
+});
+
+it('follows Play From Stop in both directions and tolerates a missing client', async () => {
+  const { adapter, session, client, mock } = await setup();
+  expect(adapter.playFromStopLocation).toBeUndefined();
+  await adapter.setPlayFromStopLocation(true);
+
+  const connected = new LunaAdapter(session, client);
+  const changed = vi.fn();
+  const stop = connected.onTransportChange(changed);
+  await Luna.settle(() => connected.playFromStopLocation === false, 'load preferences');
+  await connected.setPlayFromStopLocation(true);
+  expect(client.preferences.playFromStopLocation.value).toBe(true);
+  changed.mockClear();
+  mock.setValue('/preferences', 'play_from_stop_location', false);
+  await mock.settled();
+  await client.settled();
+  expect(changed).toHaveBeenCalled();
+  expect(connected.playFromStopLocation).toBe(false);
+  stop();
+});
+
 it('writes session state as JSON on add and set and still opens legacy objects', async () => {
   const { adapter, session, engine } = await setup([36]);
   const store = session.storage.context('drum-programmer');

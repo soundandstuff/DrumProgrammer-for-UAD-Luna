@@ -76,7 +76,7 @@ export class LunaAdapter {
   private snapshot = '';
   private work = Promise.resolve();
 
-  constructor(private session: Luna.Session) {
+  constructor(private session: Luna.Session, private luna?: Luna.Client) {
     this.store = session.storage.context('drum-programmer');
     this.midi = new Luna.SendMidi(session.client);
   }
@@ -85,7 +85,58 @@ export class LunaAdapter {
   get sourceHint() { return detectBuiltInMapForPlugin(this.plugin ?? '')?.id; }
   get trackName() { return this.track?.name.value; }
   get clipOffsets() { return new Map(this.clips.map(c => [c.id, (c.start.value ?? 0) / beat])); }
-  get playhead() { return this.session.transport.tick / beat; }
+  get playheadBeats() { return this.session.transport.tick / beat; }
+  get isPlaying() { return this.session.transport.playing.value === true; }
+
+  get loopRange() {
+    const { looping, loopStart, loopStop } = this.session.transport;
+    return {
+      active: looping.value === true,
+      startBeats: (loopStart.value ?? 0) / beat,
+      stopBeats: (loopStop.value ?? 0) / beat,
+    };
+  }
+
+  async seekPlayhead(beats: number): Promise<void> {
+    await this.session.transport.setPlayStart(Math.max(0, Math.round(beats * beat)));
+  }
+
+  get hasPlayFromStopLocation() { return !!this.luna?.preferences?.playFromStopLocation; }
+
+  get playFromStopLocation(): boolean | undefined {
+    return this.luna?.preferences?.playFromStopLocation?.value ?? undefined;
+  }
+
+  async setPlayFromStopLocation(enabled: boolean): Promise<void> {
+    // The SDK declares a Prop, but builds a WritableProp on supported hosts.
+    const prop = this.luna?.preferences?.playFromStopLocation;
+    try {
+      await (prop as { set?: (v: boolean) => Promise<void> } | undefined)?.set?.(enabled);
+    } catch (error) {
+      const code = (error as Luna.Error)?.code;
+      if (code !== 'uasrv.read_only' && code !== 'uasrv.read_only_property') throw error;
+    }
+  }
+
+  onTransportChange(listener: () => void) {
+    const { location, playStart, playing, looping, loopStart, loopStop } = this.session.transport;
+    const stops = [location, playStart, playing, looping, loopStart, loopStop].map(p => p.onChange(listener));
+    const prefs = this.luna?.preferences;
+    if (prefs?.playFromStopLocation) {
+      stops.push(prefs.playFromStopLocation.onChange(listener));
+      // Preferences live outside the session's recursive subscription.
+      const watch = prefs.watch?.();
+      if (watch) {
+        stops.push(watch.release);
+        void watch.ready.catch(error => this.report(error));
+      }
+    }
+    return () => stops.forEach(stop => stop());
+  }
+
+  barNumber(beats: number) {
+    return this.session.musical.timeline.barBeat(Math.round(beats * beat)).bar;
+  }
 
   get selectedClipIds(): string[] {
     const context = this.session.context;
@@ -106,13 +157,12 @@ export class LunaAdapter {
       Math.ceil(end * beat), division, modifier).map(tick => tick / beat);
   }
 
-  subscribeView(refresh: () => void, position: () => void, report: (error: unknown) => void) {
-    const { transport, context } = this.session;
-    const stops = [transport.location, transport.playing, transport.playStart].map(p => p.onChange(position));
-    stops.push(this.session.musical.timeline.onChange(refresh), this.engine.subscribe(refresh),
+  subscribeView(refresh: () => void, report: (error: unknown) => void) {
+    const { context } = this.session;
+    const stops = [this.session.musical.timeline.onChange(refresh), this.engine.subscribe(refresh),
       this.session.focusedTrack.onChange(refresh),
       context.selectionStart.onChange(refresh), context.selectionStop.onChange(refresh),
-      context.selectionPlaylists.onChange(refresh), context.selectionTracks.onChange(refresh));
+      context.selectionPlaylists.onChange(refresh), context.selectionTracks.onChange(refresh)];
     this.report = report;
     this.refreshView = refresh;
     return () => {

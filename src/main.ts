@@ -10,7 +10,7 @@ async function connect(): Promise<void> {
     const luna = await Luna.connect();
     const session = await luna.session({ wait: true });
     const shortcuts = Luna.bindShortcuts(luna);
-    const adapter = new LunaAdapter(session);
+    const adapter = new LunaAdapter(session, luna);
     let disposed = false;
     let unmount: (() => void) | undefined;
     function dispose() {

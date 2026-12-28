@@ -47,12 +47,16 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
     if (config.output) config.output.textContent = text;
   }
 
-  function update(next: number) {
-    next = Math.max(min, Math.min(max, Math.round(next)));
-    if (value === next) return;
+  function setValue(next: number) {
+    next = Math.max(min, Math.min(max, next));
+    if (value === next) return false;
     value = next;
     render();
-    config.preview?.(value);
+    return true;
+  }
+
+  function update(next: number) {
+    if (setValue(Math.round(next))) config.preview?.(value);
   }
 
   function finish(cancelled = false) {
@@ -62,7 +66,7 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
     listeners.abort();
     if (root.hasPointerCapture(pointer)) root.releasePointerCapture(pointer);
     if (cancelled) {
-      update(before);
+      if (setValue(before)) config.preview?.(value);
       config.onCancel?.();
     }
     if (cancelled || value === before) config.onPreviewEnd?.();
@@ -139,5 +143,5 @@ export function bindSlider(root: HTMLElement, signal: AbortSignal, config: Slide
   signal.addEventListener('abort', cancel, { once: true });
   render();
   setDisabled(false);
-  return { cancel, setDisabled, reset };
+  return { cancel, setDisabled, reset, setValue };
 }

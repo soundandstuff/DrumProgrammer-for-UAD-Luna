@@ -1,3 +1,4 @@
+import { mountRuler } from './ruler';
 import { bindSlider } from './slider';
 import { detectBestSourceMap } from '../domain/remapper';
 import { BUILT_IN_MAPS } from '../domain/builtInMaps';
@@ -10,7 +11,7 @@ import { mountVelocityLane } from './velocityLane';
 import { mountTransformBar } from './transformBar';
 import { mountInstrumentLabels } from './instrumentLabels';
 import { visibleRows } from './rowFilter';
-import { beatX, dragDelta, hitDiamond, marquee, radius, rowHeight, rowY, xBeat, yRow, zoomScrollLeft, type Point } from './gridMath';
+import { beatX, dragDelta, hitDiamond, marquee, radius, rowHeight, rowY, xBeat, yRow, zoomScrollLeft, zoomScrollLeftAt, type Point } from './gridMath';
 
 type Owner = 'grid' | 'velocity' | 'slider' | 'rename';
 export type EditLock = {
@@ -37,7 +38,6 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const labels = document.getElementById('labels')!;
   const track = document.getElementById('track')!;
   const extent = document.getElementById('extent')!;
-  const head = document.getElementById('playhead')!;
   const input = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!;
   let zoom = 96;
   const colors = input('velocity-colors');
@@ -243,10 +243,24 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const lines = (start: number, stop: number) => adapter.gridLines(start, stop,
     division.value as '1_4' | '1_8' | '1_16' | '1_32' | '1_64', modifier.value as GridModifier);
 
-  function position() {
-    const left = x(adapter.playhead) - main.scrollLeft;
-    head.hidden = !trackId || left < 0 || left >= canvas.clientWidth;
-    head.style.transform = `translateX(${left}px)`;
+  let viewportLeft = 0;
+  const pixel = (beats: number) => Math.round((x(beats) - viewportLeft) * devicePixelRatio) / devicePixelRatio;
+  const ruler = mountRuler(main, canvas, velocityLane.lane, adapter, beat, pixel, report, options.signal);
+  let loop = adapter.loopRange;
+  let preference = adapter.playFromStopLocation;
+
+  function transportChanged() {
+    // Location pushes only move the overlay. Leave the note canvases untouched during playback.
+    ruler.position();
+    if (preference !== adapter.playFromStopLocation) {
+      preference = adapter.playFromStopLocation;
+      ruler.updateToggle();
+    }
+    const next = adapter.loopRange;
+    if (next.active !== loop.active || next.startBeats !== loop.startBeats || next.stopBeats !== loop.stopBeats) {
+      loop = next;
+      resize();
+    }
   }
 
   function draw() {
@@ -256,20 +270,21 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     if (width <= 0 || !height) return;
     const scale = window.devicePixelRatio;
     canvas.style.width = width + 'px';
-    head.style.height = canvas.style.height = height + 'px';
+    canvas.style.height = height + 'px';
     const w = Math.round(width * scale), h = Math.round(height * scale);
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
     ctx.resetTransform();
     ctx.clearRect(0, 0, w, h);
-    position();
-    if (!trackId) return velocityLane.draw(width, [], false);
     const left = main.scrollLeft, top = main.scrollTop;
+    viewportLeft = left;
     ctx.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
     const start = beat(left), stop = beat(left + width);
+    const beats = adapter.gridLines(start, stop, 'beat'), bars = adapter.gridLines(start, stop, 'bar');
+    ruler.draw(width, beats, bars);
     function vertical(ticks: number[], color: string) {
       ctx.fillStyle = color;
-      for (const tick of ticks) ctx.fillRect(Math.round(x(tick)), top, 1, height);
+      for (const tick of ticks) ctx.fillRect(left + pixel(tick), top, 1, height);
     }
     ctx.fillStyle = '#2B2D2F';
     const bottom = Math.min(top + height, labels.offsetHeight);
@@ -277,15 +292,20 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       ctx.fillRect(left, y - 1, width, 1);
     }
     vertical(lines(start, stop), '#2B2D2F');
-    vertical(adapter.gridLines(start, stop, 'beat'), '#3D454B');
-    vertical(adapter.gridLines(start, stop, 'bar'), '#AEB8C0');
+    vertical(beats, '#3D454B');
+    vertical(bars, '#AEB8C0');
+    if (loop.stopBeats > loop.startBeats) {
+      const from = pixel(loop.startBeats), to = pixel(loop.stopBeats);
+      ctx.fillStyle = loop.active ? '#FFBB0012' : '#C5B38409';
+      ctx.fillRect(left + from, top, to - from, height);
+      vertical([loop.startBeats, loop.stopBeats], loop.active ? '#FFBB00' : '#897D5C');
+    }
     const stems = [];
     for (const hit of hits) {
       const active = selected.has(hit.id);
       const start = previewBeats?.get(hit.id) ?? hit.beat;
-      const positionX = x(start + (active && gesture ? gesture.delta : 0));
       // Share the stem's device-pixel center even at fractional beats and scroll offsets.
-      const viewportX = Math.round((positionX - left) * scale) / scale;
+      const viewportX = pixel(start + (active && gesture ? gesture.delta : 0));
       const px = left + viewportX, py = rowY(hit.row);
       if (px < left - radius || px > left + width + radius) continue;
       const velocity = velocityOf(hit);
@@ -324,23 +344,66 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     held = undefined;
   }
 
+  const minZoom = 16, maxZoom = 384;
   let scrollBeforeZoom = 0;
+
+  function updateExtent(minWidth = 0) {
+    const lastBeat = Math.max(end, loop.stopBeats > loop.startBeats ? loop.stopBeats : 0);
+    const labelWidth = labels.offsetWidth;
+    const visibleEnd = main.scrollLeft + (main.clientWidth - labelWidth);
+    extent.style.width = labelWidth + Math.max(minWidth, visibleEnd, x(lastBeat + 4)) + 'px';
+  }
+
+  function setZoom(value: number, cursor?: number, pinStart = false) {
+    if (gesture) {
+      zoomSlider.setValue(zoom);
+      return;
+    }
+    const next = Math.max(minZoom, Math.min(maxZoom, value));
+    if (next === zoom) return;
+    const width = Math.max(0, main.clientWidth - labels.offsetWidth);
+    const left = cursor === undefined
+      ? zoomScrollLeft(main.scrollLeft, width, zoom, next, pinStart)
+      : zoomScrollLeftAt(main.scrollLeft, cursor, zoom, next);
+    zoom = next;
+    zoomSlider.setValue(zoom);
+    // Short tracks may need extra room to keep the anchor under the cursor.
+    updateExtent(left + width);
+    main.scrollLeft = left;
+    draw();
+  }
+
   const zoomSlider = bindSlider(document.getElementById('zoom')!, options.signal, {
-    label: 'Zoom', min: 16, max: 384, value: zoom, format: v => v + ' pixels per beat',
+    label: 'Zoom', min: minZoom, max: maxZoom, value: zoom, format: v => Math.round(v) + ' pixels per beat',
     onDragStart: () => { scrollBeforeZoom = main.scrollLeft; },
     onCancel: () => {
       main.scrollLeft = scrollBeforeZoom;
       draw();
     },
-    preview: nextZoom => {
-      const width = Math.max(0, main.clientWidth - labels.offsetWidth);
-      const nextScrollLeft = zoomScrollLeft(main.scrollLeft, width, zoom, nextZoom);
-      zoom = nextZoom;
-      extent.style.width = labels.offsetWidth + x(end + 4) + 'px';
-      main.scrollLeft = nextScrollLeft;
-      draw();
-    },
+    preview: value => setZoom(value, undefined, true),
   });
+
+  window.addEventListener('keydown', event => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.defaultPrevented) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)) return;
+    const key = event.key.toLowerCase();
+    if (key !== 't' && key !== 'z') return;
+    event.preventDefault();
+    setZoom(key === 't' ? zoom * 1.25 : zoom / 1.25);
+  }, options);
+
+  function wheel(event: WheelEvent) {
+    if (!event.altKey) return;
+    event.preventDefault();
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? main.clientHeight : 1;
+    const cursor = Math.max(0, event.clientX - canvas.getBoundingClientRect().left);
+    setZoom(zoom * Math.exp(-event.deltaY * unit * 0.002), cursor);
+  }
+  for (const area of [main, ruler.row, velocityLane.lane]) {
+    area.addEventListener('wheel', wheel, { ...options, passive: false });
+  }
 
   function cancel() {
     release();
@@ -361,7 +424,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function resize() {
-    extent.style.width = labels.offsetWidth + x(end + 4) + 'px';
+    updateExtent();
     draw();
   }
 
@@ -517,7 +580,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   for (const id of ['unmapped', 'unused']) input(id).addEventListener('change', refresh, options);
   const observer = new ResizeObserver(resize);
   observer.observe(main);
-  const unsubscribe = adapter.subscribeView(refresh, position, report);
+  const unsubscribe = adapter.subscribeView(refresh, report);
+  const stopTransport = adapter.onTransportChange(transportChanged);
   status.textContent = '';
   refresh();
   void catalog();
@@ -526,6 +590,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     tools.remove();
     controller.abort();
     unsubscribe();
+    stopTransport();
     observer.disconnect();
     cancel();
     cancelAnimationFrame(frame);

@@ -5,10 +5,14 @@ export const yRow = (y: number) => Math.floor(y / rowHeight);
 export const beatX = (beat: number, zoom: number) => radius + beat * zoom;
 export const xBeat = (x: number, zoom: number) => (x - radius) / zoom;
 
-export function zoomScrollLeft(scrollLeft: number, viewportWidth: number, oldZoom: number, newZoom: number): number {
-  if (scrollLeft <= 0 || viewportWidth <= 0) return 0;
-  const anchorBeat = xBeat(scrollLeft + viewportWidth / 2, oldZoom);
-  return Math.max(0, beatX(anchorBeat, newZoom) - viewportWidth / 2);
+export function zoomScrollLeft(scrollLeft: number, viewportWidth: number, oldZoom: number, newZoom: number, pinStart = true) {
+  if ((pinStart && scrollLeft <= 0) || viewportWidth <= 0) return 0;
+  return zoomScrollLeftAt(scrollLeft, viewportWidth / 2, oldZoom, newZoom);
+}
+
+export function zoomScrollLeftAt(scrollLeft: number, cursorOffsetX: number, oldZoom: number, newZoom: number) {
+  const anchorBeat = xBeat(scrollLeft + cursorOffsetX, oldZoom);
+  return Math.max(0, beatX(anchorBeat, newZoom) - cursorOffsetX);
 }
 
 export type Point = { x: number; y: number };
