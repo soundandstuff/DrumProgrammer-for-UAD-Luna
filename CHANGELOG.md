@@ -4,10 +4,16 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
 ### Added
 
-- Per-track edit variants for live A/B comparison. Save and switch between
-  MIDI edits, transforms, maps and instrument labels from the toolbar.
+- **Independent Edit Variants** (PR #19) let you save and compare versions
+  of a track from the toolbar. Each variant keeps its own MIDI edits,
+  transforms, drum map and instrument labels.
+- **Long-Press Inline Mini Velocity Fader** (PR #20) lets you adjust a hit
+  or a selection directly in the drum grid. Drag vertically to preview
+  velocities, then release to save one edit or press Escape to cancel.
 
 ## [0.2.0] - 2026-12-28
 
