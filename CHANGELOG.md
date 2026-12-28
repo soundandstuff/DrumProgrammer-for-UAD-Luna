@@ -8,6 +8,21 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Drum Map Catalog** (PR #21) expands the built-in selection to 100 maps
   grouped by vendor. The source picker shows the five best matches first.
+- **Import Map** reads MIDI assignments from ML Drums `.mpreset` and `.xml` files.
+- **Unmatched articulations** shows Yamaha note names for unmapped pitches
+  and lets you audition each row before choosing a redirect.
+- Click empty space in either marker lane to move the playhead.
+
+### Fixed
+
+- Velocity edits and remaps now wait for delayed MIDI updates from LUNA
+  before reporting a failed edit.
+- Remaps accept shortened notes, channel changes and merged simultaneous
+  hits while still detecting missing hits at distinct positions.
+- The mini velocity fader keeps tracking outside the grid on macOS and
+  updates note colors immediately, even with **Velocity Colors** off.
+- Closing a dropdown restores the spacebar playback shortcut.
+- Audition notes stop when you release the pointer outside the speaker button.
 
 ## [0.3.0] - 2026-12-28
 

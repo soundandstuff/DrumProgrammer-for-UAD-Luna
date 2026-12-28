@@ -52,7 +52,7 @@ LUNA. **Drum Markers** shows a separate set saved with the session and
 shared across tracks in this editor. The session lane starts visible and
 the drum lane starts hidden. The editor remembers each choice locally.
 
-- Click a marker in either lane to move the playhead.
+- Click a marker or empty space in either lane to move the playhead there.
 - In the drum lane, click **+** to add a marker at the playhead or
   double-click empty space to place one there. **Snap** applies to both.
 - Double-click a drum marker to rename it. Press **Enter** or click away
@@ -119,7 +119,9 @@ recognized. Opening a session or returning to a track recalls its saved map.
 
 When every hit has a match, the switch saves immediately. Otherwise the
 **Unmatched articulations** panel lists only the missing sounds used in the
-part. Review the note counts and choose an action for each row.
+part. Unmapped pitches show Yamaha note names and MIDI numbers (C3 = 60).
+Hold a row’s speaker button to audition its original pitch, then choose an
+action for that row.
 
 - **Redirect** sends the hits to a target articulation. Review the suggested
   match or choose another one.
@@ -131,7 +133,9 @@ part. Review the note counts and choose an action for each row.
 target map. **Cancel** leaves the MIDI and active map unchanged. Changing
 tracks discards unapplied choices.
 
-Use **Import Map** to add a local CSV or JSON file in the [formats below](#drum-map-formats).
+Use **Import Map** to load an ML Drums preset (`.mpreset` or `.xml`) or a
+[CSV or JSON map](#drum-map-formats). The importer reads the preset’s MIDI
+key assignments and uses the preset name, falling back to the filename.
 Each import gets a new ID. CSV maps use the filename without its extension.
 Select the imported map in the toolbar to use it. Imported maps remain
 available across sessions on this computer.
@@ -144,8 +148,9 @@ softer. The badge shows the held hit’s velocity (1–127). Moving more than
 4 pixels before the fader opens keeps the normal note drag active.
 
 Hold a selected hit to adjust the whole selection by the same amount.
-Each hit stops at 1 or 127. **Note Vel**, the velocity lane and **Velocity
-Colors** update as you drag. Release to save one undoable edit or press
+Each hit stops at 1 or 127. **Note Vel**, the velocity lane and the edited
+diamonds update as you drag. The diamonds show velocity colors during the
+drag even with **Velocity Colors** off. Release to save one undoable edit or press
 **Escape** to cancel. The selection stays intact.
 
 ## Linked velocity lane

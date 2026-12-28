@@ -39,28 +39,57 @@ function shape(n: Row | Target) {
   return [n.clipId, n.channel, n.pitch, n.tick, Math.round(n.durationBeats * beat)].join(':');
 }
 
-// Replacements have no row ID until the batch commits. Match them by content,
-// consuming each candidate once even when a clip contains duplicate hits.
-function bind(rows: Row[], ids: Bindings, expected: Target[]) {
-  const known = new Set(rows.map(r => ids[r.key]));
-  const missing = new Map<string, { id: string; velocity: number }[]>();
-  for (const n of expected) {
-    if (known.has(n.id)) continue;
-    const key = shape(n);
-    if (!missing.has(key)) missing.set(key, []);
-    missing.get(key)!.push(n);
+function position(n: Row | Target) {
+  return [n.clipId, n.pitch, n.tick].join(':');
+}
+
+// Reserve exact matches across the whole clip before allowing trimmed or
+// channel-normalized replacements to claim a candidate at the same position.
+function bind(rows: Row[], ids: Bindings, expected: Target[]): Bindings {
+  const bound: Bindings = {};
+  const used = new Set<string>();
+  for (const r of rows) {
+    if (ids[r.key]) used.add(bound[r.key] = ids[r.key]);
   }
-  return Object.fromEntries(rows.map(r => {
-    if (ids[r.key]) return [r.key, ids[r.key]];
-    const matches = missing.get(shape(r)) ?? [];
-    const index = matches.length === 1 ? 0 : matches.findIndex(n => n.velocity === r.velocity);
-    return [r.key, index < 0 ? crypto.randomUUID() : matches.splice(index, 1)[0].id];
-  }));
+  for (const key of [shape, position]) {
+    const candidates = new Map<string, Target[]>();
+    for (const n of expected) {
+      if (used.has(n.id)) continue;
+      const k = key(n);
+      if (!candidates.has(k)) candidates.set(k, []);
+      candidates.get(k)!.push(n);
+    }
+    for (const r of rows) {
+      if (bound[r.key]) continue;
+      const matches = candidates.get(key(r));
+      if (!matches?.length) continue;
+      const best = matches.find(n => n.velocity === r.velocity && n.channel === r.channel)
+        ?? matches.find(n => n.velocity === r.velocity)
+        ?? matches.find(n => n.channel === r.channel) ?? matches[0];
+      matches.splice(matches.indexOf(best), 1);
+      bound[r.key] = best.id;
+      used.add(best.id);
+    }
+  }
+  for (const r of rows) bound[r.key] ??= crypto.randomUUID();
+  return bound;
+}
+
+function isApplied(rows: Row[], ids: Bindings, notes: Target[], target: Map<string, Target>): Bindings | null {
+  // LUNA can merge simultaneous hits. Verify coverage in both directions.
+  const present = new Set(rows.map(position));
+  if (notes.some(n => n.durationBeats > 0 && !present.has(position(n)))) return null;
+  const bound = bind(rows, ids, notes);
+  for (const r of rows) {
+    const n = target.get(bound[r.key]);
+    if (!n || position(n) !== position(r) || n.velocity !== r.velocity || (r.muted && !n.muted)) return null;
+  }
+  return bound;
 }
 
 function addition(n: Row | Target) {
   return { pitch: n.pitch, channel: n.channel, tick: n.tick,
-    velocity: n.velocity, lengthTicks: Math.round(n.durationBeats * beat) };
+    velocity: n.velocity, lengthTicks: Math.max(1, Math.round(n.durationBeats * beat)) };
 }
 
 export class LunaAdapter {
@@ -86,7 +115,8 @@ export class LunaAdapter {
   private markerWork: Promise<unknown> = Promise.resolve();
   private work = Promise.resolve();
 
-  constructor(private session: Luna.Session, private luna?: Luna.Client) {
+  constructor(private session: Luna.Session, private luna?: Luna.Client,
+              private options?: { settleTimeoutMs?: number }) {
     this.store = session.storage.context('drum-programmer');
     this.variantStore = new VariantStore(session.storage.context('drum-programmer.variants'));
     this.markerStore = session.storage.context('drum-programmer.markers');
@@ -560,8 +590,8 @@ export class LunaAdapter {
           for (const r of before) {
             if (r.clipId !== clip.id) continue;
             const n = target.get(ids[r.key]);
-            // Without a note-off only in-place edits are safe.
-            if (r.durationBeats && (!n || shape(n) !== shape(r))) {
+            // Preserve incomplete hits unless explicitly removed.
+            if (!n || (r.durationBeats && shape(n) !== shape(r))) {
               remove.push(r.note);
               delete ids[r.key];
             } else if (n) {
@@ -583,20 +613,25 @@ export class LunaAdapter {
         await this.store[prior ? 'set' : 'add'](doc.trackId, 'state', state, { undoable: true });
         if (variantId) await this.variantStore.activate(doc.trackId, variantId, true);
       });
-      await Promise.all(Array.from(touched, c => c.midi.refresh()));
-      await this.session.client.settled();
-      const stored = parseSaved(this.store.value<unknown>(doc.trackId, 'state').value);
-      if (stored?.revision !== revision) throw new Error('Document was not saved');
-      if (!notes) {
-        this.revision = revision;
-        return;
+      // Batch MIDI deltas can arrive after commit, even after the first refresh.
+      const deadline = performance.now() + (this.options?.settleTimeoutMs ?? 2000);
+      let rows: Row[], bound: Bindings | null;
+      for (;;) {
+        await Promise.all(Array.from(touched, c => c.midi.refresh()));
+        await this.session.client.settled();
+        const stored = parseSaved(this.store.value<unknown>(doc.trackId, 'state').value);
+        if (stored?.revision !== revision) throw new Error('Document was not saved');
+        if (!notes) {
+          this.revision = revision;
+          return;
+        }
+        rows = read(this.clips);
+        bound = isApplied(rows, ids, notes, target);
+        if (bound) break;
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) throw new Error('LUNA did not apply the MIDI edit');
+        await new Promise(resolve => setTimeout(resolve, Math.min(60, remaining)));
       }
-      const rows = read(this.clips);
-      const bound = bind(rows, ids, notes);
-      if (rows.length !== notes.length || rows.some(r => {
-        const n = target.get(bound[r.key]);
-        return !n || (r.durationBeats && shape(n) !== shape(r)) || n.velocity !== r.velocity || (r.muted && !n.muted);
-      })) throw new Error('LUNA did not apply the MIDI edit');
       // addNotes cannot set enabled, and new row IDs are hidden until commit.
       for (const clip of touched) {
         const muted = rows.filter(r => r.clipId === clip.id && !r.muted && target.get(bound[r.key])!.muted);
@@ -631,10 +666,10 @@ export class LunaAdapter {
       const old = before.filter(r => r.clipId === clip.id);
       const current = read([clip]);
       if (JSON.stringify(old) === JSON.stringify(current)) continue;
-      const added = new Set(additions.map(shape));
-      const remove = current.filter(r => r.durationBeats && !retained[r.key] && added.has(shape(r)));
+      const added = new Set(additions.map(position));
+      const remove = current.filter(r => !retained[r.key] && added.has(position(r)));
       const kept = new Map(current.filter(r => !remove.includes(r)).map(r => [r.key, r]));
-      const missing = old.filter(r => r.durationBeats && !kept.has(r.key));
+      const missing = old.filter(r => !kept.has(r.key));
       const velocities = old.filter(r => kept.has(r.key) && kept.get(r.key)!.velocity !== r.velocity);
       await this.session.transaction('Drum Programmer: Restore notes', async () => {
         if (remove.length) await clip.midi.deleteNotes(remove.map(r => r.note));

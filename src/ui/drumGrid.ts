@@ -39,6 +39,39 @@ type Gesture = {
   delta: number;
 };
 
+function releaseSelectFocus(signal: AbortSignal) {
+  const options = { signal, capture: true };
+  const supportsOpen = CSS.supports('selector(select:open)');
+  const isOpen = (select: HTMLSelectElement) => supportsOpen && select.matches(':open');
+  document.addEventListener('change', event => {
+    if (event.target instanceof HTMLSelectElement) event.target.blur();
+  }, options);
+
+  // Native pickers can close without a change or even a second click.
+  function afterDismissal(event: Event) {
+    const select = event.target;
+    if (!(select instanceof HTMLSelectElement)) return;
+    const check = () => {
+      if (signal.aborted || document.activeElement !== select) return;
+      if (isOpen(select)) requestAnimationFrame(check);
+      else select.blur();
+    };
+    requestAnimationFrame(check);
+  }
+  document.addEventListener('pointerdown', afterDismissal, options);
+  document.addEventListener('click', afterDismissal, options);
+  document.addEventListener('keydown', event => {
+    const select = event.target;
+    if (!(select instanceof HTMLSelectElement) || event.isComposing) return;
+    if (event.key === 'Enter' || event.key === 'Escape') afterDismissal(event);
+    if (event.key !== ' ' || isOpen(select)) return;
+    select.blur();
+    // bindShortcuts ignores events originally targeted at a select.
+    event.preventDefault();
+    window.dispatchEvent(new KeyboardEvent('keydown', event));
+  }, options);
+}
+
 export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapStore) {
   const main = document.querySelector('main')!;
   const canvas = document.querySelector('canvas')!;
@@ -60,6 +93,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const modifier = document.querySelector<HTMLSelectElement>('#modifier')!;
   const controller = new AbortController();
   const options = { signal: controller.signal };
+  releaseSelectFocus(controller.signal);
   const selected = new Set<string>();
   let trackId: string | undefined;
   let hits: Hit[] = [];
@@ -77,7 +111,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const tools = document.createElement('div');
   tools.id = 'maps';
   tools.innerHTML = `<select aria-label="Drum map"></select><button>Import Map</button>
-    <input hidden type="file" accept=".csv,.json">`;
+    <input hidden type="file" accept=".csv,.json,.mpreset,.xml">`;
   track.after(tools);
   const picker = tools.querySelector('select')!;
   const file = tools.querySelector('input')!;
@@ -346,7 +380,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       const velocity = velocityOf(hit);
       stems.push({ id: hit.id, velocity, active, x: viewportX });
       if (py < top - radius || py > top + height + radius) continue;
-      ctx.fillStyle = colors.checked ? velocityColor(velocity)
+      const previewing = gesture?.fader && previewVelocities?.has(hit.id);
+      ctx.fillStyle = colors.checked || previewing ? velocityColor(velocity)
         : active ? '#FFBB00' : `rgba(229,245,255,${0.3 + velocity / 182})`;
       ctx.beginPath();
       ctx.moveTo(px, py - radius);
@@ -380,7 +415,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function release() {
-    if (held) void adapter.audition(held.pitch, 0, false).catch(report);
+    if (held) void adapter.audition(held.pitch, 100, false).catch(report);
     held = undefined;
   }
 
@@ -501,7 +536,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const map = adapter.engine.activeMap;
     track.textContent = trackId ? adapter.trackName ?? '' : 'No focused track';
     updatePicker();
-    remap.update(map, trackId ? engine.pendingMap : undefined, trackId ? engine.pendingPlan?.unmatched : []);
+    const groups = trackId ? engine.pendingPlan?.unmatched : undefined;
+    remap.update(map, trackId ? engine.pendingMap : undefined, groups, groups?.length ? engine.document.notes : []);
     updateLock();
     track.title = track.textContent + ' — Click to switch scope to the whole track';
     const notes = trackId ? adapter.engine.getRenderedNotes() : [];
@@ -532,29 +568,32 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     await adapter.audition(held.pitch, 100, true);
   }
 
-  labels.addEventListener('keydown', event => {
-    if (!(event.target instanceof HTMLButtonElement) || event.isComposing) return;
-    if (event.key !== ' ' && event.key !== 'Enter') return;
-    event.stopPropagation();
-    if (!event.target.matches('.speaker')) return;
-    event.preventDefault();
-    if (!held && !event.repeat) void audition(event.target, -1).catch(report);
-  }, options);
-  labels.addEventListener('keyup', event => {
-    if (event.key !== ' ' && event.key !== 'Enter') return;
-    event.stopPropagation();
-    if (held?.pointer === -1) release();
-  }, options);
-  labels.addEventListener('focusout', () => {
-    if (held?.pointer === -1) release();
-  }, options);
-  labels.addEventListener('pointerdown', event => {
-    const speaker = event.target instanceof Element && event.target.closest<HTMLButtonElement>('.speaker');
-    if (!speaker || event.button !== 0 || held) return;
-    event.stopPropagation();
-    speaker.setPointerCapture(event.pointerId);
-    void audition(speaker, event.pointerId).catch(report);
-  }, options);
+  for (const area of [labels, remap.panel]) {
+    area.addEventListener('keydown', event => {
+      if (!(event.target instanceof HTMLButtonElement) || event.isComposing) return;
+      if (event.key !== ' ' && event.key !== 'Enter') return;
+      if (area === labels) event.stopPropagation();
+      if (!event.target.matches('.speaker')) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (!held && !event.repeat) void audition(event.target, -1).catch(report);
+    }, options);
+    area.addEventListener('keyup', event => {
+      if (event.key !== ' ' && event.key !== 'Enter') return;
+      if (area === labels || held?.pointer === -1) event.stopPropagation();
+      if (held?.pointer === -1) release();
+    }, options);
+    area.addEventListener('focusout', () => {
+      if (held?.pointer === -1) release();
+    }, options);
+    area.addEventListener('pointerdown', event => {
+      const speaker = event.target instanceof Element && event.target.closest<HTMLButtonElement>('.speaker');
+      if (!speaker || event.button !== 0 || held) return;
+      event.stopPropagation();
+      speaker.setPointerCapture(event.pointerId);
+      void audition(speaker, event.pointerId).catch(report);
+    }, options);
+  }
 
   function point(event: PointerEvent) {
     const rect = canvas.getBoundingClientRect();
@@ -574,7 +613,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     velocityLane.readout();
     let earliest = Infinity;
     for (const hit of hits) if (selected.has(hit.id)) earliest = Math.min(earliest, hit.start);
-    canvas.setPointerCapture(event.pointerId);
+    try { canvas.setPointerCapture(event.pointerId); } catch {}
     gesture = { pointer: event.pointerId, origin, anchor, earliest, before: new Set(selected), delta: 0 };
     if (anchor && !event.shiftKey) {
       const x = event.clientX, y = event.clientY;
@@ -587,7 +626,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const result = fader.move(clientY);
     previewVelocities = new Map(result.updates.map(note => [note.id, note.velocity]));
     velocityLane.readout();
-    redraw();
+    draw();
     return velocitiesToSave(result);
   }
 
@@ -617,8 +656,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     redraw();
   }
 
-  canvas.addEventListener('pointermove', move, options);
-  canvas.addEventListener('pointerup', event => {
+  window.addEventListener('pointermove', move, options);
+  window.addEventListener('pointerup', event => {
     if (gesture?.pointer !== event.pointerId) return;
     if (gesture.fader) {
       const updates = previewFader(gesture.fader, event.clientY);
@@ -635,11 +674,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }, options);
 
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
-    labels.addEventListener(type, event => {
+    window.addEventListener(type, event => {
       if (held?.pointer === event.pointerId) release();
-    }, options);
-    if (type !== 'pointerup') canvas.addEventListener(type, event => {
-      if (gesture?.pointer === event.pointerId) cancel();
+      if (type === 'pointercancel' && gesture?.pointer === event.pointerId) cancel();
     }, options);
   }
   window.addEventListener('resize', resize, options);

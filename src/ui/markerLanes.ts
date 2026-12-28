@@ -74,6 +74,15 @@ export function mountMarkerLanes(main: HTMLElement, grid: HTMLCanvasElement, ada
     controls.textContent = title;
     const track = row.querySelector<HTMLElement>('.marker-track')!;
     main.before(row);
+    const clickBeat = (event: MouseEvent) =>
+      Math.max(0, toBeat(main.scrollLeft + event.clientX - track.getBoundingClientRect().left));
+    track.onclick = event => {
+      if (event.target === track && event.detail < 2)
+        void adapter.seekPlayhead(clickBeat(event)).catch(report);
+    };
+    if (kind === 'drum') track.ondblclick = event => {
+      if (event.target === track) add(clickBeat(event));
+    };
 
     const toggle = document.querySelector<HTMLButtonElement>('#' + row.id + '-toggle')!;
     const key = 'drum-programmer:show-' + row.id;
@@ -157,10 +166,6 @@ export function mountMarkerLanes(main: HTMLElement, grid: HTMLCanvasElement, ada
   plus.textContent = '+';
   plus.onclick = () => add(adapter.playheadBeats);
   drum.controls.append(plus);
-  drum.track.ondblclick = event => {
-    if (event.target === drum.track)
-      add(toBeat(main.scrollLeft + event.clientX - drum.track.getBoundingClientRect().left));
-  };
 
   function update() {
     session.update(adapter.sessionMarkers);

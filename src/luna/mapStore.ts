@@ -1,5 +1,5 @@
 import { getBuiltInMap } from '../domain/builtInMaps';
-import { parseDrumMapCsv, parseDrumMapJson } from '../domain/mapParser';
+import { parseDrumMapCsv, parseDrumMapJson, parseMlDrumsMpreset } from '../domain/mapParser';
 import type { DrumMap } from '../domain/types';
 
 export class MapStore {
@@ -36,9 +36,11 @@ export class MapStore {
       const text = await file.text();
       const maps = await this.load();
       const id = 'custom-' + crypto.randomUUID();
-      const map = /\.csv$/i.test(file.name)
-        ? parseDrumMapCsv(text, { id, name: file.name.slice(0, -4) })
-        : { ...parseDrumMapJson(text), id };
+      const info = { id, name: file.name.replace(/\.[^.]+$/, '') };
+      let map: DrumMap;
+      if (/\.csv$/i.test(file.name)) map = parseDrumMapCsv(text, info);
+      else if (/\.(mpreset|xml)$/i.test(file.name)) map = parseMlDrumsMpreset(text, info);
+      else map = { ...parseDrumMapJson(text), id };
       await this.context.set(`map:${id}`, map);
       // The picker uses the last item to name this import.
       return [...maps, map];

@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { TrackEngine } from '../engine/trackEngine';
-import { initialDecision, panelChoice } from './remapPanel';
+import { initialDecision, panelChoice, unmatchedLabel } from './remapPanel';
 
 it('cancels without writing and keeps redirect, mute and keep available after a failed Apply', async () => {
   const commit = vi.fn().mockRejectedValueOnce(new Error('Save failed')).mockResolvedValue(undefined);
@@ -27,4 +27,12 @@ it('cancels without writing and keeps redirect, mute and keep available after a 
   expect(engine.getRenderedNotes()).toMatchObject([
     { pitch: 60 }, { muted: true }, { muted: true }, { pitch: 120 }, { pitch: 66 },
   ]);
+});
+
+it('labels unknown pitches with Yamaha names, MIDI numbers and note counts', () => {
+  const map = getBuiltInMap('gm')!;
+  const source = { articulationId: null, originalMidi: 66, channel: 9 };
+  const group = { source, suggestion: null, noteIds: ['a'] };
+  expect(unmatchedLabel(map, group)).toBe('F#3 (66) · 1 note');
+  expect(unmatchedLabel(map, { ...group, noteIds: ['a', 'b'] })).toBe('F#3 (66) · 2 notes');
 });

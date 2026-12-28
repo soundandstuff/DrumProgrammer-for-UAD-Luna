@@ -5,6 +5,17 @@ import type { visibleRows } from './rowFilter';
 
 type Rows = ReturnType<typeof visibleRows>;
 
+export function speakerButton() {
+  const speaker = document.createElement('button');
+  speaker.className = 'speaker';
+  speaker.innerHTML = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+    <path fill="currentColor" d="M1 6h3l4-3v10l-4-3H1z"/>
+    <path fill="none" stroke="currentColor" stroke-linecap="round" d="M10 5q3 3 0 6M12 3q5 5 0 10"/>
+  </svg>`;
+  speaker.type = 'button';
+  return speaker;
+}
+
 export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter, lock: EditLock, signal: AbortSignal) {
   const list = document.createElement('div');
   // Keep the focused field outside the recycled rows so filtering can move it without blurring.
@@ -84,12 +95,7 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
       <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
         stroke-linejoin="round" d="M2 2v4h4M2 6a6 6 0 1 1 .6 5"/>
     </svg>`;
-    const speaker = document.createElement('button');
-    speaker.className = 'speaker';
-    speaker.innerHTML = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-      <path fill="currentColor" d="M1 6h3l4-3v10l-4-3H1z"/>
-      <path fill="none" stroke="currentColor" stroke-linecap="round" d="M10 5q3 3 0 6M12 3q5 5 0 10"/>
-    </svg>`;
+    const speaker = speakerButton();
     speaker.onclick = speaker.ondblclick = event => event.stopPropagation();
     row.append(name, clear, speaker);
     return list.appendChild(row);
