@@ -39,7 +39,7 @@ function writeVlq(track: number[], value: number) {
 }
 
 export function buildMidiFile(options: MidiExportOptions): MidiExportResult {
-  const { sourceMap, targetMap, trackName, bpm = 120, barStartBeats = Math.floor } = options;
+  const { sourceMap, targetMap, trackName, bpm = 120 } = options;
   const notes = options.notes.filter(note => note.muted !== true);
   const pitches = new Map<string, number>();
   let unmatchedCount = 0;
@@ -48,6 +48,12 @@ export function buildMidiFile(options: MidiExportOptions): MidiExportResult {
     for (const { noteId, midi } of plan.assignments) pitches.set(noteId, midi);
     unmatchedCount = notes.length - plan.assignments.length;
   }
+
+  const { numerator, denominator } = options.timeSignature ?? { numerator: 4, denominator: 4 };
+  const denomExp = Number.isInteger(denominator) && denominator > 0 && (denominator & (denominator - 1)) === 0
+    ? Math.log2(denominator) : 2;
+  const beatsPerBar = Math.max(1, Math.round(Number.isFinite(numerator) ? numerator : 4)) * 4 / 2 ** denomExp;
+  const barStartBeats = options.barStartBeats ?? ((beats: number) => Math.floor(beats / beatsPerBar) * beatsPerBar);
 
   let offset = 0;
   if (options.startAtBar1 && notes.length) {
@@ -64,9 +70,6 @@ export function buildMidiFile(options: MidiExportOptions): MidiExportResult {
   const safeBpm = Number.isFinite(bpm) && bpm > 0 ? bpm : 120;
   const tempo = clamp(60_000_000 / safeBpm, 1, 0xffffff);
   track.push(0, 0xff, 0x51, 3, tempo >> 16, (tempo >> 8) & 255, tempo & 255);
-  const { numerator, denominator } = options.timeSignature ?? { numerator: 4, denominator: 4 };
-  const denomExp = Number.isInteger(denominator) && denominator > 0 && (denominator & (denominator - 1)) === 0
-    ? Math.log2(denominator) : 2;
   track.push(0, 0xff, 0x58, 4, clamp(Number.isFinite(numerator) ? numerator : 4, 1, 255), clamp(denomExp, 0, 7), 24, 8);
 
   const events = notes.flatMap(note => {

@@ -8,7 +8,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Export MIDI (.mid)** (PR #24) downloads a Standard MIDI File with current
   pitches or remapped for a target drum library. Export a track, selected
-  clips or selected notes, optionally starting at bar 1.
+  clips or selected notes, optionally starting at bar 1. Scope counts stay
+  current while the export panel is open.
 - **Versions** (PR #23) brings switching, renaming, star ratings and notes into one
   dropdown for the focused track.
 - **Drum map actions** can duplicate the current map, export JSON or CSV,

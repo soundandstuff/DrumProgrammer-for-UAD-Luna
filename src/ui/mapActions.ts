@@ -99,7 +99,14 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
     populateMapPicker(target, all());
     target.prepend(new Option(`Current / Original (${current().name})`, ''));
     target.value = '';
+    scope.replaceChildren();
+    syncScope();
+    start.checked = true;
+  };
+  // Keeps counts and enabled states current while the panel is open; keeps a still-valid scope choice.
+  function syncScope() {
     const { track, clips, selection } = scopedNotes(midiContext());
+    const previous = scope.value;
     scope.replaceChildren(
       new Option(`Track (${track.length} notes)`, 'track'),
       new Option(`Selected Clips (${clips.length} notes)`, 'clips'),
@@ -107,10 +114,12 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
     );
     scope.options[1].disabled = !clips.length;
     scope.options[2].disabled = !selection.length;
-    scope.value = selection.length ? 'selection' : clips.length ? 'clips' : 'track';
-    start.checked = true;
+    const kept = [...scope.options].find(option => option.value === previous && !option.disabled);
+    scope.value = kept?.value ?? (selection.length ? 'selection' : clips.length ? 'clips' : 'track');
     exportMidi.disabled = !track.length;
-  };
+  }
+  scope.addEventListener('pointerdown', () => { if (!midi.hidden) syncScope(); }, { signal });
+  scope.addEventListener('focus', () => { if (!midi.hidden) syncScope(); }, { signal });
   cancelMidi.onclick = close;
   exportMidi.onclick = () => {
     try {
@@ -135,6 +144,7 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
   return (blocked: boolean, trackChanged = false) => {
     if (trackChanged) close();
     if (blocked) midi.hidden = true;
+    else if (!midi.hidden) syncScope();
     toggleMidi.disabled = blocked;
     duplicate.disabled = save.disabled = json.disabled = csv.disabled = blocked;
   };

@@ -58,6 +58,14 @@ it('shifts the first audible bar to bar 1 and preserves the pickup within it', (
   expect(noteEvents(bytes).slice(0, 2)).toEqual([0x84, 0x58]); // 600 ticks
 });
 
+it('derives the bar start from the time signature without a callback', () => {
+  const shifted = (timeSignature?: { numerator: number; denominator: number }) => noteEvents(buildMidiFile({
+    ...options, notes: [{ ...note, startBeats: 9.25 }], startAtBar1: true, timeSignature,
+  }).bytes).slice(0, 2);
+  expect(shifted()).toEqual([0x84, 0x58]); // 4/4: bar at beat 8, 600 ticks
+  expect(shifted({ numerator: 6, denominator: 8 })).toEqual([0x78, 0x99]); // 6/8: bar at beat 9, 120 ticks
+});
+
 it('remaps only matched pitches and preserves edited pitches for the current map', () => {
   const targetMap = { id: 'other', name: 'Other', entries: [{ ...kick, midi: 40 }] };
   const notes = [note, { ...note, id: 'b', pitch: 77 }];
