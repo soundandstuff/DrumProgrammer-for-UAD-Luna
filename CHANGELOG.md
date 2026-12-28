@@ -9,6 +9,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Remapping and other MIDI edits now preserve hidden notes before the start of
   split or trimmed clips. If LUNA does not apply an edit, the error identifies
   the clip and the mismatched note.
+- Dragging a selection that includes hidden notes before a clip start moves
+  the selection by the dragged amount instead of jumping forward.
 - Version ratings fill all stars up to the selected rating and preview the
   rating on hover. Clicking the selected rating still clears it.
 - The marker lanes are labeled **Session markers** and **Drum markers**.

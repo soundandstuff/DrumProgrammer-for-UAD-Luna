@@ -71,7 +71,8 @@ export function marquee(a: Point, b: Point) {
 }
 
 // Snap only the grabbed hit in session time. Clip boundaries constrain the whole group.
+// Hidden notes before a clip start never force a move, matching TrackEngine.moveNotes.
 export function dragDelta(anchor: number, delta: number, earliestStart: number, lines: number[] = []) {
   const target = anchor + delta;
-  return Math.max(-earliestStart, nearestLine(target, lines) - anchor);
+  return Math.max(-Math.max(0, earliestStart), nearestLine(target, lines) - anchor);
 }
