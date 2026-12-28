@@ -74,7 +74,13 @@ class GuideCache {
     await entry.ready;
     if (this.entries.get(source) !== entry) return;
     const pending = entry.views[kind] ??= overviewSource(source, kind, ++this.revision);
-    const view = await pending;
+    let view: Luna.AudioSource | undefined;
+    try {
+      view = await pending;
+    } catch (error) {
+      if (entry.views[kind] === pending) delete entry.views[kind];
+      throw error;
+    }
     if (!view || entry.views[kind] !== pending || this.entries.get(source) !== entry) return;
     entry.ids.add(view.id);
     return this.pages.range(view, from, to, kind);

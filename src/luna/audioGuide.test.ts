@@ -63,3 +63,14 @@ it('aligns scrolled device pixels, reuses the final page and refreshes a changed
   await guideColumns(segment(), { ...view, left: 0, zoom: 16, scale: 1 });
   expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'coarse' }));
 });
+
+it('retries overview reads after a transient overviewInfo rejection', async () => {
+  const { session, segment } = await setup();
+  const source = session.sources!.byId('take')!;
+  const info = vi.spyOn(source, 'overviewInfo').mockRejectedValueOnce(new Error('transient'));
+  const view = { left: 0, zoom: 96, width: 800, scale: 1 };
+  await expect(guideColumns(segment(), view)).rejects.toThrow('transient');
+  const result = await guideColumns(segment(), view);
+  expect(info).toHaveBeenCalledTimes(2);
+  expect(result?.channels[0].min.length).toBeGreaterThan(0);
+});
