@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { midiToYamahaNote, parseMlDrumsMpreset, parseDrumMapCsv, parseDrumMapJson, preferredMidi } from './mapParser';
+import { parseDrumMapBundle, serializeDrumMapBundle, serializeDrumMapCsv, serializeDrumMapJson,
+  midiToYamahaNote, parseMlDrumsMpreset, parseDrumMapCsv, parseDrumMapJson, preferredMidi } from './mapParser';
 
 const info = { id: 'test', name: 'Test Kit' };
 const header = 'Name,Note,Midi Value';
@@ -99,4 +100,13 @@ it('rejects unrelated XML and presets without playable keys', () => {
   expect(() => parseMlDrumsMpreset('<other/>', info)).toThrow('ML Drums');
   expect(() => parseMlDrumsMpreset('<root><PARAM id="midikey___0Kick1Key" value="1.5"/></root>', info))
     .toThrow('no valid midikey');
+});
+
+it('round-trips quoted CSV and accepts single, array and versioned JSON exports', () => {
+  const map = parseDrumMapCsv(header + '\n"Kick, ""room""\nsoft",C1,36', info);
+  expect(parseDrumMapCsv(serializeDrumMapCsv(map), info)).toEqual(map);
+  expect(parseDrumMapBundle(serializeDrumMapJson(map))).toEqual([map]);
+  expect(parseDrumMapBundle(JSON.stringify([map]))).toEqual([map]);
+  expect(parseDrumMapBundle(serializeDrumMapBundle([map]))).toEqual([map]);
+  expect(() => parseDrumMapBundle(JSON.stringify([map, { ...map, entries: [] }]))).toThrow('entries');
 });

@@ -6,6 +6,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Versions** brings switching, renaming, star ratings and notes into one
+  dropdown for the focused track.
+- **Drum map actions** can duplicate the current map, export JSON or CSV,
+  and export or import a collection of maps as JSON.
+- **Settings** groups Velocity Colors, Follow Playhead, Play From Stop
+  and both marker lane toggles. Loop stays on the ruler.
+
 - **Drum Map Catalog** (PR #21) expands the built-in selection to 100 maps
   grouped by vendor. The source picker shows the five best matches first.
 - **Import Map** reads MIDI assignments from ML Drums `.mpreset` and `.xml` files.

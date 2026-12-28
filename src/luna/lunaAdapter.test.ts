@@ -488,6 +488,28 @@ it('renames, duplicates and deletes variants without overwriting the remaining t
   expect(adapter.activeVariantId).toBeNull();
 });
 
+it('saves version notes and ratings separately from live MIDI snapshots', async () => {
+  const { adapter, session } = await setup([42]);
+  await adapter.createVariant();
+  const [first, second] = adapter.variants;
+  const store = session.storage.context('drum-programmer.variants');
+  const snapshot = store.value('kit:' + second.id, 'variant');
+  const before = snapshot.value;
+  await adapter.updateVariantMeta(second.id, { notes: 'Tighter hats' });
+  await adapter.updateVariantMeta(second.id, { rating: 4 });
+  expect(snapshot.value).toBe(before);
+  expect(adapter.variants[1]).toMatchObject({ notes: 'Tighter hats', rating: 4 });
+  await adapter.switchVariant(first.id);
+  expect(JSON.parse(String(snapshot.value))).not.toHaveProperty('rating');
+  await adapter.updateVariantMeta(second.id, { rating: 0 });
+  expect(adapter.variants[1]).toMatchObject({ notes: 'Tighter hats', rating: 0 });
+  await Promise.all([
+    adapter.updateVariantMeta(second.id, { notes: 'Looser kick' }),
+    adapter.updateVariantMeta(second.id, { rating: 5 }),
+  ]);
+  expect(adapter.variants[1]).toMatchObject({ notes: 'Looser kick', rating: 5 });
+});
+
 it('keeps a newer snapshot saved by another window while renaming a variant', async () => {
   const { adapter, engine, session } = await setup([42]);
   const other = new LunaAdapter(session);

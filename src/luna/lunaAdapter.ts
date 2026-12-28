@@ -1,4 +1,4 @@
-import { VariantStore, summary, type EditVariant, type EditVariantSummary, type VariantClipNote } from './variants';
+import { VariantStore, summary, type VariantMeta, type EditVariant, type EditVariantSummary, type VariantClipNote } from './variants';
 import { watchGuide, type GuideSegment } from './audioGuide';
 import { detectBuiltInMapForPlugin, getBuiltInMap } from '../domain/builtInMaps';
 import { LUNA_TICKS_PER_BEAT as beat } from '../domain/transform';
@@ -294,6 +294,10 @@ export class LunaAdapter {
       const variant = this.variantStore.get(track, id);
       if (variant) await this.variantStore.rename(track, id, name.trim());
     });
+  }
+
+  async updateVariantMeta(id: string, meta: VariantMeta) {
+    await this.editVariants(track => this.variantStore.setMeta(track, id, meta));
   }
 
   async deleteVariant(id: string) {

@@ -1,6 +1,7 @@
 import { Luna } from '@uaudio/luna-builder-sdk';
 import { expect, it } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
+import { serializeDrumMapBundle } from '../domain/mapParser';
 import { MapStore } from './mapStore';
 
 it('serializes local imports and reloads validated maps with independent IDs', async () => {
@@ -41,5 +42,22 @@ it('keeps both concurrent imports from separate editors alongside legacy maps', 
     expect(await first.storage.context('drum-programmer-maps').get('maps')).toEqual([legacy]);
   } finally {
     await Promise.all([first.close(), second.close()]);
+  }
+});
+
+it('persists a named copy and appends every bundled map with a fresh ID', async () => {
+  const client = await Luna.connect({ port_: new Luna.MockEngine().port() });
+  try {
+    const store = new MapStore(client);
+    const base = getBuiltInMap('gm')!;
+    const copy = await store.createCustomMap(base, ' Kit ');
+    expect(copy).toMatchObject({ name: 'Kit', vendor: 'Custom', entries: base.entries });
+    const bundle = new File([serializeDrumMapBundle([base, copy])], 'maps.json');
+    const maps = await store.importFile(bundle);
+    expect(maps.map(m => m.name)).toEqual(['Kit', base.name, 'Kit']);
+    expect(new Set(maps.filter(m => m.id.startsWith('custom-')).map(m => m.id)).size).toBe(3);
+    expect(await store.load()).toEqual(maps);
+  } finally {
+    await client.close();
   }
 });

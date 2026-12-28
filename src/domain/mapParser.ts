@@ -86,13 +86,45 @@ export function parseDrumMapCsv(text: string, info: MapMetadata): DrumMap {
   return { ...identity, entries };
 }
 
-export function parseDrumMapJson(text: string): DrumMap {
-  let data: unknown;
+export function serializeDrumMapJson(map: DrumMap) {
+  return JSON.stringify(map, null, 2);
+}
+
+export function serializeDrumMapCsv(map: DrumMap) {
+  const quote = (value: string) => /[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
+  return ['Name,Note,Midi Value', ...map.entries.map(({ name, note, midi }) =>
+    [quote(name), quote(note), midi].join(','))].join('\r\n');
+}
+
+export function serializeDrumMapBundle(maps: readonly DrumMap[]) {
+  return JSON.stringify({ version: 1, maps }, null, 2);
+}
+
+function readJson(text: string): unknown {
   try {
-    data = JSON.parse(text.replace(/^\uFEFF/, ''));
+    return JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch (error) {
     throw new Error(`JSON $: ${error}`);
   }
+}
+
+export function parseDrumMapBundle(text: string): DrumMap[] {
+  let data = readJson(text);
+  if (data && typeof data === 'object' && 'maps' in data) {
+    if (!('version' in data) || data.version !== 1 || !Array.isArray(data.maps))
+      throw new Error('Expected a version 1 drum map bundle');
+    data = data.maps;
+  }
+  if (!Array.isArray(data)) return [parseMap(data)];
+  if (!data.length) throw new Error('Empty drum map bundle');
+  return data.map(parseMap);
+}
+
+export function parseDrumMapJson(text: string) {
+  return parseMap(readJson(text));
+}
+
+function parseMap(data: unknown): DrumMap {
   const identity = metadata(data, 'JSON');
   if (!data || typeof data !== 'object' || !('entries' in data) ||
       !Array.isArray(data.entries) || !data.entries.length) {

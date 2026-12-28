@@ -1,5 +1,5 @@
 import { getBuiltInMap } from '../domain/builtInMaps';
-import { parseDrumMapCsv, parseDrumMapJson, parseMlDrumsMpreset } from '../domain/mapParser';
+import { parseDrumMapBundle, parseDrumMapCsv, parseDrumMapJson, parseMlDrumsMpreset } from '../domain/mapParser';
 import type { DrumMap } from '../domain/types';
 
 export class MapStore {
@@ -31,21 +31,32 @@ export class MapStore {
     });
   }
 
-  importFile(file: File) {
-    const task = this.queue.then(async () => {
-      const text = await file.text();
-      const maps = await this.load();
-      const id = 'custom-' + crypto.randomUUID();
-      const info = { id, name: file.name.replace(/\.[^.]+$/, '') };
-      let map: DrumMap;
-      if (/\.csv$/i.test(file.name)) map = parseDrumMapCsv(text, info);
-      else if (/\.(mpreset|xml)$/i.test(file.name)) map = parseMlDrumsMpreset(text, info);
-      else map = { ...parseDrumMapJson(text), id };
-      await this.context.set(`map:${id}`, map);
-      // The picker uses the last item to name this import.
-      return [...maps, map];
-    });
+  private enqueue<T>(save: () => Promise<T>) {
+    const task = this.queue.then(save);
     this.queue = task.then(() => {}, () => {});
     return task;
+  }
+
+  createCustomMap(source: DrumMap, name: string) {
+    return this.enqueue(async () => {
+      if (!name.trim()) throw new Error('Enter a map name');
+      const map = { ...structuredClone(source), id: 'custom-' + crypto.randomUUID(), name: name.trim(), vendor: 'Custom' };
+      await this.context.set('map:' + map.id, map);
+      return map;
+    });
+  }
+
+  importFile(file: File) {
+    return this.enqueue(async () => {
+      const text = await file.text();
+      const maps = await this.load();
+      const info = () => ({ id: 'custom-' + crypto.randomUUID(), name: file.name.replace(/\.[^.]+$/, '') });
+      let imported: DrumMap[];
+      if (/\.csv$/i.test(file.name)) imported = [parseDrumMapCsv(text, info())];
+      else if (/\.(mpreset|xml)$/i.test(file.name)) imported = [parseMlDrumsMpreset(text, info())];
+      else imported = parseDrumMapBundle(text).map(map => ({ ...map, id: 'custom-' + crypto.randomUUID() }));
+      for (const map of imported) await this.context.set('map:' + map.id, map);
+      return [...maps, ...imported];
+    });
   }
 }

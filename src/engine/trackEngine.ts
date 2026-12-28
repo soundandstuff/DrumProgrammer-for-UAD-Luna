@@ -229,6 +229,12 @@ export class TrackEngine {
     return structuredClone(plan.unmatched);
   }
 
+  // A copy has the same entries, so the performance keeps its current pitches.
+  adoptMapCopy(map: DrumMap) {
+    if (this.busy) throw new Error('Edit in progress');
+    return this.edit('Copy map', { map, ...(this.doc.targetMapId && { targetMapId: map.id }) }, true);
+  }
+
   async requestMapSwitch(map: DrumMap) {
     const groups = this.preview(map);
     if (!groups.length) await this.edit('Switch map', { map, targetMapId: map.id, sourceMapConfirmed: true });

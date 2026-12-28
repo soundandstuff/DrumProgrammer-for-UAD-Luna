@@ -1,6 +1,7 @@
 import type { Document } from '../engine/trackEngine';
 
-export type EditVariantSummary = { id: string; name: string; createdAt: number; updatedAt: number };
+export type VariantMeta = { rating?: number; notes?: string };
+export type EditVariantSummary = VariantMeta & { id: string; name: string; createdAt: number; updatedAt: number };
 export type VariantClipNote = {
   id: string;
   pitch: number;
@@ -16,8 +17,8 @@ export type EditVariant = EditVariantSummary & {
   clips: Record<string, VariantClipNote[]>;
 };
 
-export function summary({ id, name, createdAt, updatedAt }: EditVariantSummary) {
-  return { id, name, createdAt, updatedAt };
+export function summary({ id, name, createdAt, updatedAt, rating, notes }: EditVariantSummary) {
+  return { id, name, createdAt, updatedAt, rating, notes };
 }
 
 export class VariantStore {
@@ -30,7 +31,7 @@ export class VariantStore {
     const watchFields = () => {
       fields.forEach(stop => stop());
       fields = (this.store.records.value ?? []).flatMap(key =>
-        (key.startsWith('active:') ? ['active'] : ['variant', 'name'])
+        (key.startsWith('active:') ? ['active'] : ['variant', 'name', 'rating', 'notes'])
           .map(field => this.store.value(key, field).onChange(listener)));
     };
     watchFields();
@@ -49,7 +50,12 @@ export class VariantStore {
     const v = this.read(track + ':' + id, 'variant');
     if (v?.trackUid === track && v.id === id && v.doc?.trackId === track && v.clips) {
       const name = this.read(track + ':' + id, 'name');
-      return typeof name === 'string' ? { ...v, name } : v;
+      const rating = this.read(track + ':' + id, 'rating');
+      const notes = this.read(track + ':' + id, 'notes');
+      if (typeof name === 'string') v.name = name;
+      if (Number.isInteger(rating) && rating >= 0 && rating <= 5) v.rating = rating;
+      if (typeof notes === 'string') v.notes = notes;
+      return v;
     }
   }
 
@@ -75,18 +81,29 @@ export class VariantStore {
     return this.store[method](key, 'active', JSON.stringify({ id }), { undoable });
   }
 
-  write(method: 'add' | 'set', v: EditVariant) {
+  write(method: 'add' | 'set', { rating, notes, ...v }: EditVariant) {
     return this.store[method](v.trackUid + ':' + v.id, 'variant', JSON.stringify(v));
   }
 
-  async rename(track: string, id: string, name: string) {
+  rename(track: string, id: string, name: string) {
+    return this.setField(track, id, 'name', JSON.stringify(name));
+  }
+
+  // Rating and notes are separate fields so concurrent windows can't overwrite each other's edit.
+  async setMeta(track: string, id: string, { rating, notes }: VariantMeta) {
+    if (rating !== undefined && (!Number.isInteger(rating) || rating < 0 || rating > 5))
+      throw new Error('Expected a rating from 0 to 5');
+    if (rating !== undefined) await this.setField(track, id, 'rating', JSON.stringify(rating));
+    if (notes !== undefined) await this.setField(track, id, 'notes', JSON.stringify(notes));
+  }
+
+  // Keep edits independent of any concurrent MIDI snapshot write.
+  private async setField(track: string, id: string, field: string, value: string) {
     const key = track + ':' + id;
     if (!this.get(track, id)) return;
-    const value = JSON.stringify(name);
-    // The name lives in its own field, so renaming never rewrites a concurrently saved snapshot.
-    if (this.store.value(key, 'name').value === undefined) await this.store.add(key, 'name', value);
-    // add keeps an existing value, so another window's concurrent rename still needs this set.
-    if (this.store.value(key, 'name').value !== value) await this.store.set(key, 'name', value);
+    if (this.store.value(key, field).value === undefined) await this.store.add(key, field, value);
+    // add keeps an existing value if another window wrote first.
+    if (this.store.value(key, field).value !== value) await this.store.set(key, field, value);
     if (!this.get(track, id)) await this.store.remove(key);
   }
 
