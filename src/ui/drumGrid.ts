@@ -1,3 +1,4 @@
+import { mountVariantsBar } from './variantsBar';
 import { mountGuide } from './guideWaveform';
 import { mountMarkerLanes } from './markerLanes';
 import { mountRuler } from './ruler';
@@ -136,6 +137,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function updateLock() {
+    variants(blocking());
     transforms.setDisabled(engine.saving || (!!owner && owner !== 'slider'));
     source.disabled = picker.disabled = remap.panel.disabled = blocking();
   }
@@ -262,6 +264,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const ruler = mountRuler(main, canvas, velocityLane.lane, adapter, beat, pixel, getSnap, draw,
     report, options.signal);
   const markers = mountMarkerLanes(main, canvas, adapter, beat, pixel, getSnap, resize, report, options.signal);
+  const variants = mountVariantsBar(adapter, lock, report, options.signal);
   let sessionLoop = adapter.loopRange;
   let preference = adapter.playFromStopLocation;
   let lastPlayheadBeats = adapter.playheadBeats;

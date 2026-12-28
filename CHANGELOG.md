@@ -4,6 +4,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Per-track edit variants for live A/B comparison. Save and switch between
+  MIDI edits, transforms, maps and instrument labels from the toolbar.
+
 ## [0.2.0] - 2026-12-28
 
 This release brings timeline navigation, markers and audio references into the drum grid.

@@ -405,3 +405,32 @@ canvas { display: block; touch-action: none; }
 #confirm:focus-visible { outline-color: currentColor; outline-offset: -3px; }
 #dismiss { background: transparent; border: 0; }
 #velocity output { color: white; }
+
+#variants, #variants > div, #variants span {
+  display: flex;
+  gap: 3px;
+  height: var(--luna-list-size-row-height);
+}
+
+#variants { width: min(192px, 90vw); }
+#variants > div { overflow-x: auto; scrollbar-width: none; }
+#variants > div::-webkit-scrollbar { display: none; }
+#variants span { flex: none; gap: 0; }
+#variants button { width: auto; flex: none; cursor: pointer; }
+#variants button:disabled, #variants button[aria-disabled=true] { opacity: 0.5; cursor: default; }
+#variants span button:first-child {
+  max-width: 108px;
+  border-radius: var(--luna-list-size-radius) 0 0 var(--luna-list-size-radius);
+}
+#variants span button:last-child {
+  padding: 0 4px;
+  border-left: 0;
+  border-radius: 0 var(--luna-list-size-radius) var(--luna-list-size-radius) 0;
+}
+#variants input {
+  width: 84px;
+  font: inherit;
+  color: inherit;
+  background: var(--luna-list-color-list-body);
+  border: 1px solid var(--luna-list-color-current);
+}

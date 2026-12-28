@@ -404,3 +404,86 @@ it('matches timeline clips by playlist first, then track, excluding the stop bou
   await client.settled();
   expect(adapter.selectedClipIds).toEqual([]);
 });
+
+it('duplicates live MIDI into separate variant records and restores edits on rapid switches', async () => {
+  const { adapter, engine, session, track, midi } = await setup([42], true);
+  const store = session.storage.context('drum-programmer.variants');
+  const original = engine.document;
+  const changed = vi.fn();
+  const stop = adapter.onVariantsChange(changed);
+  const created = await adapter.createVariant();
+  const [first, second] = adapter.variants;
+  expect(adapter.variants.map(v => v.name)).toEqual(['V1', 'V2']);
+  expect(created).toEqual(second);
+  expect(adapter.activeVariantId).toBe(second.id);
+  expect(new Set(store.records.value)).toEqual(new Set(['active:kit', 'kit:' + first.id, 'kit:' + second.id]));
+  expect(store.value('active:kit', 'active').value).toBe(JSON.stringify({ id: second.id }));
+  for (const v of [first, second]) {
+    const raw = store.value<string>('kit:' + v.id, 'variant').value!;
+    expect(typeof raw).toBe('string');
+    expect(JSON.parse(raw).doc).toEqual(original);
+  }
+  await engine.setQuantize({ gridBeats: 0.25, strength: 1, swing: 0 });
+  await engine.setVelocities([{ id: original.notes[1].id, velocity: 65 }]);
+  await engine.setCustomName('42', 'Hat');
+  const clip = session.playlistFor(track)!.clips.items[0];
+  await clip.addNotes([{ pitch: 36, tick: 3 * Luna.TICKS_PER_BEAT, lengthTicks: 120, velocity: 90 }]);
+  await vi.waitFor(() => expect(midi.notes.items).toHaveLength(3));
+  await midi.setMuted([midi.notes.items[2]], true);
+  await vi.waitFor(() => expect(engine.document.notes[2]?.userMuted).toBe(true));
+  const edited = engine.document;
+  changed.mockClear();
+  await adapter.switchVariant(first.id);
+  expect(changed).toHaveBeenCalled();
+  stop();
+  expect(engine.transforms).toEqual([]);
+  expect(engine.customNames).toEqual({});
+  expect(midi.notes.items).toHaveLength(2);
+  expect(midi.notes.items[0].startTick).toBe(0.3 * Luna.TICKS_PER_BEAT);
+  expect(midi.notes.items[1].velocity).toBe(83);
+  await Promise.all([second, first, second].map(v => adapter.switchVariant(v.id)));
+  expect(adapter.activeVariantId).toBe(second.id);
+  expect(engine.transforms).toEqual(edited.transforms);
+  expect(engine.customNames).toEqual(edited.customNames);
+  expect(midi.notes.items[0].startTick).toBe(Luna.TICKS_PER_BEAT / 4);
+  expect(midi.notes.items[1].velocity).toBe(65);
+  expect(midi.notes.items[2]).toMatchObject({ pitch: 36, muted: true });
+});
+
+it('skips deleted clips and leaves new clips untouched when restoring a variant', async () => {
+  const { adapter, mock, session, track, engine } = await setup();
+  const lane = session.playlistFor(track)!;
+  await adapter.createVariant();
+  const id = mock.addMidiClip('s', 'kit', { startTick: 4 * Luna.TICKS_PER_BEAT });
+  mock.removeNode(lane.clips.items[0].path);
+  await mock.settled();
+  await session.client.settled();
+  const clip = lane.clips.byId(id)!;
+  await clip.addNotes([{ pitch: 36, velocity: 91, tick: 0, lengthTicks: 120 }]);
+  await vi.waitFor(() => expect(engine.document.notes.map(n => n.clipId)).toEqual([id]));
+  const before = clip.midi.notes.items;
+  await adapter.switchVariant(adapter.variants[0].id);
+  expect(clip.midi.notes.items).toEqual(before);
+  expect(engine.document.notes.map(n => n.clipId)).toEqual([id]);
+});
+
+it('renames, duplicates and deletes variants without overwriting the remaining take', async () => {
+  const { adapter, engine, midi } = await setup([42]);
+  await adapter.createVariant();
+  const [first, second] = adapter.variants;
+  await adapter.renameVariant(first.id, ' Original ');
+  await adapter.renameVariant(first.id, ' ');
+  expect(adapter.variants[0].name).toBe('Original');
+  await engine.setVelocities([{ id: engine.document.notes[0].id, velocity: 61 }]);
+  const third = await adapter.createVariant();
+  expect(third?.name).toBe('V1');
+  await adapter.deleteVariant(third!.id);
+  expect(adapter.activeVariantId).toBe(second.id);
+  expect(midi.notes.items[0].velocity).toBe(61);
+  await adapter.deleteVariant(second.id);
+  expect(adapter.activeVariantId).toBe(first.id);
+  expect(midi.notes.items[0].velocity).toBe(83);
+  await adapter.deleteVariant(first.id);
+  expect(adapter.variants).toEqual([]);
+  expect(adapter.activeVariantId).toBeNull();
+});
