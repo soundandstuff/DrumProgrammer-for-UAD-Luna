@@ -42,7 +42,17 @@ it('detects supported plugin names and excludes other products and versions', ()
   expect(detectBuiltInMapForPlugin('GGD Modern and Massive 2')).toBe(ggd);
   expect(detectBuiltInMapForPlugin('GGD Modern & Massive 2')).toBe(ggd);
   expect(detectBuiltInMapForPlugin('General MIDI')).toBe(gm);
-  for (const name of ['Superior Drummer 2', 'GGD Modern & Massive', 'EZdrummer', 'ML Drums FX']) {
+  for (const [name, id] of [
+    ['Addictive Drums 2 (VST3)', 'addictive-drums-2'],
+    ['EZdrummer 2', 'toontrack-ezdrummer-2'],
+    ['EZdrummer 3 (AU)', 'toontrack-ezdrummer-3'],
+    ['Steven Slate Drums 5', 'steven-slate-drums-ssd5'],
+    ['SSD5 (AAX)', 'steven-slate-drums-ssd5'],
+    ['BFD3 (VST)', 'bfd3-drums'],
+  ]) {
+    expect(detectBuiltInMapForPlugin(name)?.id).toBe(id);
+  }
+  for (const name of ['Superior Drummer 2', 'GGD Modern & Massive', 'EZdrummer', 'SSD4', 'BFD2', 'ML Drums FX']) {
     expect(detectBuiltInMapForPlugin(name)).toBeUndefined();
   }
 });
