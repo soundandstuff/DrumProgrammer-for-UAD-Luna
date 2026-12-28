@@ -4,6 +4,22 @@ Drum Programmer is a LUNA add-on by soundandstuff for writing drum MIDI
 and moving parts between drum libraries. Open it in the editor or use a
 floating window alongside your session.
 
+## Edit variants
+
+Focus an instrument track and click **+** to save its current MIDI and editor
+settings as **V1**. You start editing a copy, **V2**. Try a different groove,
+then click **V1** to hear the original. Switching variants or clicking **+**
+again saves your current edits first. Each new copy starts from the live track.
+
+Double-click a name to rename it. Press Enter or click away to save, or Escape
+to cancel. Click **×** to delete a variant. Deleting the active variant loads
+its neighbor. Deleting the last one leaves the current MIDI in place.
+
+Variants are saved per track in the session, independently of LUNA playlists
+and track versions. They include transforms, maps, remap decisions and custom
+instrument names. Switching leaves newer clips untouched and skips deleted clips.
+Notes without a note-off can only change velocity and mute state.
+
 ## Drum grid
 
 Focus an instrument track in LUNA. The grid places hits from all its MIDI clips

@@ -1,7 +1,8 @@
+import { VariantStore, summary, type EditVariant, type EditVariantSummary, type VariantClipNote } from './variants';
 import { watchGuide, type GuideSegment } from './audioGuide';
 import { detectBuiltInMapForPlugin, getBuiltInMap } from '../domain/builtInMaps';
 import { LUNA_TICKS_PER_BEAT as beat } from '../domain/transform';
-import { TrackEngine, render, type ClipNote, type Document } from '../engine/trackEngine';
+import { TrackEngine, render, type Document } from '../engine/trackEngine';
 
 export type SessionMarker = { id: number; name: string; beat: number; color?: string };
 export type DrumMarker = { id: string; name: string; beat: number };
@@ -9,6 +10,7 @@ export type DrumMarker = { id: string; name: string; beat: number };
 type Audition = { pitch: number; trackId: string; started: Promise<void>; stopping?: Promise<void> };
 type Bindings = Record<string, string>;
 type Saved = { revision: string; doc: Document; ids: Bindings };
+type Target = VariantClipNote & { clipId: string };
 type Row = ReturnType<typeof read>[number];
 
 // Keep fractional beats opaque to LUNA's numeric storage and SDK equality check.
@@ -33,13 +35,13 @@ function read(clips: Luna.Clip[]) {
   })));
 }
 
-function shape(n: Row | ClipNote) {
+function shape(n: Row | Target) {
   return [n.clipId, n.channel, n.pitch, n.tick, Math.round(n.durationBeats * beat)].join(':');
 }
 
 // Replacements have no row ID until the batch commits. Match them by content,
 // consuming each candidate once even when a clip contains duplicate hits.
-function bind(rows: Row[], ids: Bindings, expected: (ClipNote | (Row & { id: string }))[]) {
+function bind(rows: Row[], ids: Bindings, expected: Target[]) {
   const known = new Set(rows.map(r => ids[r.key]));
   const missing = new Map<string, { id: string; velocity: number }[]>();
   for (const n of expected) {
@@ -56,7 +58,7 @@ function bind(rows: Row[], ids: Bindings, expected: (ClipNote | (Row & { id: str
   }));
 }
 
-function addition(n: Row | ClipNote) {
+function addition(n: Row | Target) {
   return { pitch: n.pitch, channel: n.channel, tick: n.tick,
     velocity: n.velocity, lengthTicks: Math.round(n.durationBeats * beat) };
 }
@@ -64,6 +66,8 @@ function addition(n: Row | ClipNote) {
 export class LunaAdapter {
   readonly engine = new TrackEngine((...args) => this.commit(...args));
   private store: Luna.StorageContext;
+  private variantStore: VariantStore;
+  private variantWork: Promise<unknown> = Promise.resolve();
   private markerStore: Luna.StorageContext;
   private midi: Luna.SendMidi;
   private held = new Set<Audition>();
@@ -84,6 +88,7 @@ export class LunaAdapter {
 
   constructor(private session: Luna.Session, private luna?: Luna.Client) {
     this.store = session.storage.context('drum-programmer');
+    this.variantStore = new VariantStore(session.storage.context('drum-programmer.variants'));
     this.markerStore = session.storage.context('drum-programmer.markers');
     this.midi = new Luna.SendMidi(session.client);
   }
@@ -182,6 +187,130 @@ export class LunaAdapter {
     await this.editMarkers(async markers => {
       if (markers.some(m => m.id === id)) await this.markerStore.remove(id);
     });
+  }
+
+  get variants(): EditVariantSummary[] {
+    return this.trackId ? this.variantStore.list(this.trackId) : [];
+  }
+
+  get activeVariantId(): string | null {
+    return this.trackId ? this.variantStore.active(this.trackId) : null;
+  }
+
+  onVariantsChange(listener: () => void) {
+    return this.variantStore.watch(listener);
+  }
+
+  private editVariants<T>(edit: (track: string) => Promise<T>) {
+    const track = this.trackId;
+    const work = this.variantWork.then(async () => {
+      if (!track) return null;
+      await this.work;
+      if (this.disposed || track !== this.trackId || this.writing || this.engine.saving)
+        throw new Error('Track changed, retry the edit');
+      return edit(track);
+    });
+    this.variantWork = work.catch(() => {});
+    return work;
+  }
+
+  private async saveVariant(trackUid: string) {
+    const rows = read(this.clips);
+    if (JSON.stringify(rows) !== this.snapshot) throw new Error('Track changed, retry the edit');
+    const clips: EditVariant['clips'] = Object.fromEntries(this.clips.map(c => [c.id, []]));
+    for (const { clipId, key, note, ...data } of rows)
+      clips[clipId].push({ id: this.ids[key], ...data });
+    const snapshot = { trackUid, doc: this.engine.document, clips, updatedAt: Date.now() };
+    const id = this.activeVariantId;
+    const active = id && this.variantStore.get(trackUid, id);
+    if (active) await this.variantStore.write('set', { ...summary(active), ...snapshot });
+    return snapshot;
+  }
+
+  createVariant(name?: string): Promise<EditVariantSummary | null> {
+    return this.editVariants(async track => {
+      const variants = this.variants;
+      const snapshot = await this.saveVariant(track);
+      const add = async (name: string) => {
+        const createdAt = Math.max(Date.now(), (variants.at(-1)?.createdAt ?? 0) + 1);
+        const variant = { ...snapshot, id: crypto.randomUUID(), name, createdAt, updatedAt: createdAt };
+        await this.variantStore.write('add', variant);
+        const result = summary(variant);
+        variants.push(result);
+        return result;
+      };
+      if (!variants.length) await add('V1');
+      let next = 1;
+      while (variants.some(v => v.name === 'V' + next)) next++;
+      const created = await add(name?.trim() || 'V' + next);
+      await this.variantStore.activate(track, created.id);
+      return created;
+    });
+  }
+
+  async switchVariant(id: string) {
+    await this.editVariants(async track => {
+      if (id === this.activeVariantId) return;
+      const variant = this.variantStore.get(track, id);
+      if (!variant) return;
+      await this.saveVariant(track);
+      await this.applyVariant(variant);
+    });
+  }
+
+  async renameVariant(id: string, name: string) {
+    if (!name.trim()) return;
+    await this.editVariants(async track => {
+      const variant = this.variantStore.get(track, id);
+      if (variant) await this.variantStore.rename(track, id, name.trim());
+    });
+  }
+
+  async deleteVariant(id: string) {
+    await this.editVariants(async track => {
+      const variants = this.variants;
+      const index = variants.findIndex(v => v.id === id);
+      if (index < 0) return;
+      if (this.activeVariantId === id) {
+        // Load the neighbor so the next auto-save can't overwrite it with the deleted take.
+        const neighbor = variants[index + 1] ?? variants[index - 1];
+        if (neighbor) await this.applyVariant(this.variantStore.get(track, neighbor.id)!);
+        else await this.variantStore.activate(track, null);
+      }
+      await this.variantStore.remove(track, id);
+    });
+  }
+
+  private async applyVariant({ id, doc, clips }: EditVariant) {
+    const notes: Target[] = [];
+    for (const clip of this.clips) {
+      const clipId = clip.id;
+      const saved = clips[clipId];
+      const wanted = new Map(saved?.map(n => [n.id, n]));
+      for (const row of read([clip])) {
+        const id = this.ids[row.key], target = wanted.get(id);
+        // Preserve new clips and incomplete notes. Only edit velocity and mute on a missing note-off.
+        if (!saved || !row.durationBeats || (target && !target.durationBeats)) {
+          notes.push({ ...row, id, velocity: target?.velocity ?? row.velocity, muted: target?.muted ?? row.muted });
+          wanted.delete(id);
+        }
+      }
+      for (const n of wanted.values()) if (n.durationBeats > 0) notes.push({ ...n, clipId });
+    }
+    // Rebuilding with preserved new clips or without deleted ones changes the average behind
+    // negative Humanize Vel. Keep the restored MIDI velocities as manual bases where it would.
+    const merged = new TrackEngine();
+    merged.loadFromClips(doc.trackId, notes.map(n => ({ ...n, startBeats: n.tick / beat })), doc.map, doc);
+    const next = merged.document;
+    const rendered = render(next);
+    const velocities = new Map(notes.map(n => [n.id, n.velocity]));
+    if (rendered.some((n, i) => n.velocity !== velocities.get(next.notes[i].id)))
+      next.notes = next.notes.map((n, i) => rendered[i].velocity === velocities.get(n.id) ? n
+        : { ...n, baseVelocity: velocities.get(n.id)!, manualVelocity: true });
+    await this.commit('Switch variant', next, notes, id);
+    this.engine.loadFromClips(doc.trackId, read(this.clips).map(r => ({
+      ...r, id: this.ids[r.key], startBeats: r.tick / beat,
+    })), doc.map, next);
   }
 
   get loopRange() {
@@ -287,7 +416,7 @@ export class LunaAdapter {
 
   async start() {
     await Promise.all([this.session.playlists.load(), this.session.undoHistory.load(),
-      this.store.load(), this.markerStore.load(), this.session.markers?.load().catch(() => {})]);
+      this.store.load(), this.markerStore.load(), this.variantStore.load(), this.session.markers?.load().catch(() => {})]);
     for (const entry of this.session.undoHistory.items) this.history.add(entry.id);
     this.work = this.sync();
     await this.work;
@@ -407,50 +536,52 @@ export class LunaAdapter {
     }
   }
 
-  private async commit(label: string, doc: Document, notes: ClipNote[] | null) {
+  private async commit(label: string, doc: Document, notes: Target[] | null, variantId?: string) {
     const before = read(this.clips);
     const current = midiClips(this.playlists(this.track));
     const prior = parseSaved(this.store.value<unknown>(doc.trackId, 'state').value);
-    if (this.disposed || this.track !== this.session.focusedTrack.value || this.track?.id !== doc.trackId ||
+    if (this.writing || this.disposed || this.track !== this.session.focusedTrack.value || this.track?.id !== doc.trackId ||
         prior?.revision !== this.revision || current.length !== this.clips.length ||
         current.some((c, i) => c !== this.clips[i]) || JSON.stringify(before) !== this.snapshot)
       throw new Error('Track changed, retry the edit');
     const revision = crypto.randomUUID();
     const ids = { ...this.ids };
     const target = new Map(notes?.map(n => [n.id, n]));
+    const additions = new Map(target);
     const touched = new Set<Luna.Clip>();
+    const previous = variantId ? this.activeVariantId : null;
     this.writing = true;
     try {
       await this.session.transaction('Drum Programmer: ' + label, async () => {
         for (const clip of notes ? this.clips : []) {
-          const remove: Luna.Note[] = [], add: Luna.ClipNote[] = [];
+          const remove: Luna.Note[] = [];
           const velocities: { note: Luna.Note; velocity: number }[] = [];
           const mute: Luna.Note[] = [], unmute: Luna.Note[] = [];
           for (const r of before) {
             if (r.clipId !== clip.id) continue;
-            const n = target.get(ids[r.key])!;
+            const n = target.get(ids[r.key]);
             // Without a note-off only in-place edits are safe.
-            if (r.durationBeats && shape(n) !== shape(r)) {
+            if (r.durationBeats && (!n || shape(n) !== shape(r))) {
               remove.push(r.note);
-              add.push(addition(n));
               delete ids[r.key];
-            } else {
+            } else if (n) {
+              additions.delete(n.id);
               if (n.velocity !== r.velocity) velocities.push({ note: r.note, velocity: n.velocity });
               if (n.muted !== r.muted) (n.muted ? mute : unmute).push(r.note);
             }
           }
-          if (!(remove.length || velocities.length || mute.length || unmute.length)) continue;
+          const add = Array.from(additions.values()).filter(n => n.clipId === clip.id && n.durationBeats > 0);
+          if (!(remove.length || add.length || velocities.length || mute.length || unmute.length)) continue;
           touched.add(clip);
-          if (remove.length) {
-            await clip.midi.deleteNotes(remove);
-            await clip.addNotes(add);
-          }
+          if (remove.length) await clip.midi.deleteNotes(remove);
+          if (add.length) await clip.addNotes(add.map(addition));
           if (velocities.length) await clip.midi.setVelocities(velocities);
           if (mute.length) await clip.midi.setMuted(mute, true);
           if (unmute.length) await clip.midi.setMuted(unmute, false);
         }
         const state = JSON.stringify({ revision, doc, ids });
         await this.store[prior ? 'set' : 'add'](doc.trackId, 'state', state, { undoable: true });
+        if (variantId) await this.variantStore.activate(doc.trackId, variantId, true);
       });
       await Promise.all(Array.from(touched, c => c.midi.refresh()));
       await this.session.client.settled();
@@ -475,7 +606,9 @@ export class LunaAdapter {
       this.ids = bound;
       this.snapshot = JSON.stringify(read(this.clips));
     } catch (error) {
-      await this.restore(touched, before, doc.trackId, prior, ids, target);
+      await this.restore(touched, before, doc.trackId, prior, ids, Array.from(additions.values()));
+      if (variantId && this.variantStore.active(doc.trackId) === variantId)
+        await this.variantStore.activate(doc.trackId, previous);
       throw error;
     } finally {
       this.writing = false;
@@ -485,7 +618,7 @@ export class LunaAdapter {
 
   // A real batch abort rolls back. MockEngine and failures after commit can leave edits visible.
   private async restore(clips: Set<Luna.Clip>, before: Row[], trackId: string,
-                        prior: Saved | undefined, retained: Bindings, target: Map<string, ClipNote>) {
+                        prior: Saved | undefined, retained: Bindings, additions: Target[]) {
     await this.refreshState(trackId);
     const stored = parseSaved(this.store.value<unknown>(trackId, 'state').value);
     if (stored?.revision !== prior?.revision) {
@@ -498,9 +631,8 @@ export class LunaAdapter {
       const old = before.filter(r => r.clipId === clip.id);
       const current = read([clip]);
       if (JSON.stringify(old) === JSON.stringify(current)) continue;
-      const replaced = old.filter(r => !retained[r.key]);
-      const added = new Set(replaced.map(r => shape(target.get(this.ids[r.key])!)));
-      const remove = current.filter(r => !retained[r.key] && added.has(shape(r)));
+      const added = new Set(additions.map(shape));
+      const remove = current.filter(r => r.durationBeats && !retained[r.key] && added.has(shape(r)));
       const kept = new Map(current.filter(r => !remove.includes(r)).map(r => [r.key, r]));
       const missing = old.filter(r => r.durationBeats && !kept.has(r.key));
       const velocities = old.filter(r => kept.has(r.key) && kept.get(r.key)!.velocity !== r.velocity);
