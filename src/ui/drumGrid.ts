@@ -12,6 +12,7 @@ import type { LunaAdapter } from '../luna/lunaAdapter';
 import { velocityColor } from './velocityMath';
 import { mountVelocityLane } from './velocityLane';
 import { openVelocityFader } from './inlineVelocityFader';
+import { armLongPress, endLongPress, escapeFader, moveLongPress, velocitiesToSave, selectOnClick, selectOnPointerDown } from './longPressVelocity';
 import { mountTransformBar } from './transformBar';
 import { mountInstrumentLabels } from './instrumentLabels';
 import { visibleRows } from './rowFilter';
@@ -431,7 +432,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   });
 
   window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && gesture?.fader) {
+    if (event.key === 'Escape' && escapeFader(gesture)) {
       event.preventDefault();
       return cancel();
     }
@@ -476,8 +477,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function finishGridGesture() {
     if (!gesture) return;
-    clearTimeout(gesture.press?.timer);
-    gesture.fader?.close();
+    endLongPress(gesture);
     const { pointer } = gesture;
     gesture = undefined;
     if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
@@ -573,13 +573,11 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const origin = point(event);
     const row = yRow(origin.y);
     const anchor = hits.find(hit => hit.row === row && hitDiamond(origin, center(hit)));
-    if (anchor && event.shiftKey && selected.delete(anchor.id)) {
+    if (!selectOnPointerDown(selected, anchor?.id, event.shiftKey)) {
       lock.end();
       updateBar();
       return redraw();
     }
-    if (!event.shiftKey && (!anchor || !selected.has(anchor.id))) selected.clear();
-    if (anchor) selected.add(anchor.id);
     velocityLane.readout();
     let earliest = Infinity;
     for (const hit of hits) if (selected.has(hit.id)) earliest = Math.min(earliest, hit.start);
@@ -587,37 +585,25 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     gesture = { pointer: event.pointerId, origin, anchor, earliest, before: new Set(selected), delta: 0 };
     if (anchor && !event.shiftKey) {
       const x = event.clientX, y = event.clientY;
-      const timer = window.setTimeout(() => {
-        if (!gesture?.press) return;
-        gesture.press = undefined;
-        gesture.delta = 0;
-        const targets = selected.size > 1 ? hits.filter(hit => selected.has(hit.id)) : [anchor];
-        gesture.fader = openVelocityFader(anchor, targets, y);
-        draw();
-      }, 220);
-      gesture.press = { timer, x, y };
+      armLongPress(gesture, anchor, hits, selected, x, y, openVelocityFader, draw);
     }
     redraw();
   }, options);
 
   function previewFader(fader: ReturnType<typeof openVelocityFader>, clientY: number) {
-    const { updates, changed } = fader.move(clientY);
-    previewVelocities = new Map(updates.map(note => [note.id, note.velocity]));
+    const result = fader.move(clientY);
+    previewVelocities = new Map(result.updates.map(note => [note.id, note.velocity]));
     velocityLane.readout();
     redraw();
-    return changed ? updates : null;
+    return velocitiesToSave(result);
   }
 
   function move(event: PointerEvent) {
     if (gesture?.pointer !== event.pointerId) return;
-    const { press, fader } = gesture;
+    const fader = moveLongPress(gesture, event.clientX, event.clientY);
     if (fader) {
       previewFader(fader, event.clientY);
       return;
-    }
-    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) {
-      clearTimeout(press.timer);
-      gesture.press = undefined;
     }
     const p = point(event);
     const { anchor, origin, earliest, before } = gesture;
@@ -650,10 +636,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     }
     move(event);
     const { delta, anchor } = gesture;
-    if (!delta && anchor && !event.shiftKey) {
-      selected.clear();
-      selected.add(anchor.id);
-    }
+    selectOnClick(selected, anchor?.id, event.shiftKey, delta);
     finishGridGesture();
     if (delta) lock.commit(() => adapter.engine.moveNotes([...selected], delta));
   }, options);
