@@ -385,7 +385,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function setZoom(value: number, cursor?: number, pinStart = false) {
-    if (gesture) {
+    if (gesture || ruler.isDragging()) {
       zoomSlider.setValue(zoom);
       return;
     }
