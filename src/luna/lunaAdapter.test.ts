@@ -1,9 +1,10 @@
 import { Luna } from '@uaudio/luna-builder-sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
+import { parseMlDrumsMpreset } from '../domain/mapParser';
 import { LunaAdapter } from './lunaAdapter';
 
-async function setup(pitches = [42, 120], incomplete = false, options?: { settleTimeoutMs?: number }) {
+async function setup(pitches = [42, 120], incomplete = false, options?: { settleTimeoutMs?: number }, hidden: number[] = []) {
   vi.stubGlobal('Luna', Luna);
   const mock = new Luna.MockEngine({ holdBatchPushes: true });
   mock.addSession('s', { name: 'Demo', tracks: [] });
@@ -20,6 +21,12 @@ async function setup(pitches = [42, 120], incomplete = false, options?: { settle
     pitch, tick: Luna.TICKS_PER_BEAT * (i + 0.3), lengthTicks: 1000, velocity: 83, channel: 9,
   })));
   await clip.midi.ready();
+  if (hidden.length) {
+    await clip.addNotes(hidden.map((pitch, i) => ({
+      pitch, tick: -Luna.TICKS_PER_BEAT * (i + 1) / 2, lengthTicks: 1000, velocity: 30 + i, channel: 9,
+    })));
+    await clip.midi.refresh();
+  }
   if (incomplete) await clip.addMidi([{ tick: 2 * Luna.TICKS_PER_BEAT, status: 0x99, data1: 38, data2: 83 }]);
   await mock.settled();
   const adapter = new LunaAdapter(session, undefined, options);
@@ -638,7 +645,48 @@ it('rolls back a silently dropped replacement at a distinct tick', async () => {
   const saved = engine.document;
   const ticks = midi.notes.items.map(n => n.startTick);
   vi.spyOn(clip, 'addNotes').mockResolvedValueOnce(undefined);
-  await expect(engine.moveNotes([saved.notes[0].id], 0.25)).rejects.toThrow('LUNA did not apply the MIDI edit');
+  await expect(engine.moveNotes([saved.notes[0].id], 0.25)).rejects.toThrow(
+    'LUNA did not apply the MIDI edit (Move notes): 1 expected note position(s) missing; first: clip 1, MIDI 42 at clip beat 0.55');
   expect(engine.document).toEqual(saved);
   expect(midi.notes.items.map(n => n.startTick)).toEqual(ticks);
+});
+
+it.each(['keep', 'redirect', 'mute'] as const)('remaps notes before a trimmed clip start when unmatched hits are set to %s', async kind => {
+  const { engine, midi, mock } = await setup([48, 39], false, { settleTimeoutMs: 20 }, [48, 52, 39]);
+  await engine.setInitialSourceMap('gm');
+  const original = midi.notes.items.map(n => ({ ...n }));
+  expect(original.filter(n => n.startTick < 0)).toHaveLength(3);
+  const target = parseMlDrumsMpreset(
+    '<root presetName="Imported kit">' +
+    '<PARAM id="midikey___0Kick1Key" value="36"/>' +
+    '<PARAM id="midikey___0RackTom21Key" value="47"/>' +
+    '<PARAM id="midikey___0Splash11Key" value="50"/>' +
+    '</root>', { id: 'imported' });
+  const groups = await engine.requestMapSwitch(target);
+  expect(groups.length).toBeGreaterThan(0);
+  await engine.applyUnmatchedDecisions(groups.map(group => ({
+    targetMapId: target.id, source: group.source,
+    decision: kind === 'redirect' ? { kind, midi: 50 } : { kind },
+  })));
+  const expected = original.map(n => ({
+    startTick: n.startTick, velocity: n.velocity,
+    pitch: n.pitch === 48 ? 47 : n.pitch === 36 ? 36 : kind === 'redirect' ? 50 : n.pitch,
+    muted: kind === 'mute' && n.pitch !== 48 && n.pitch !== 36,
+  }));
+  expect(midi.notes.items).toMatchObject(expected);
+  if (kind !== 'redirect') {
+    const kept = original.find(n => n.pitch === 52)!;
+    expect(midi.notes.items.find(n => n.startTick === kept.startTick)?.rowid).toBe(kept.rowid);
+  }
+  expect(engine.activeMapId).toBe('imported');
+
+  await mock.settled();
+  const tom = engine.getRenderedNotes().find(n => n.pitch === 47)!;
+  await engine.setVelocities([{ id: tom.id, velocity: 100 }]);
+  expect(midi.notes.items.map(n => n.startTick)).toEqual(original.map(n => n.startTick));
+
+  const hidden = engine.getRenderedNotes().find(n => n.startBeats < 0)!;
+  await engine.moveNotes([hidden.id], 0.125);
+  expect(midi.notes.items.some(n => n.startTick === Math.round((hidden.startBeats + 0.125) * Luna.TICKS_PER_BEAT)
+    && n.pitch === hidden.pitch)).toBe(true);
 });

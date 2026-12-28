@@ -13,7 +13,7 @@ to hear the original. Switching or duplicating saves your live edits first.
 
 Edit the active name or notes and click away to save. Enter saves a name
 and Cmd/Ctrl+Enter saves notes. Click a star to rate the version or click
-the same star again to clear it. **Delete** loads the neighboring version.
+the same star again to clear it. Hover over a star to preview the rating. **Delete** loads the neighboring version.
 Deleting the last one leaves the current MIDI in place.
 
 Variants are saved per track in the session, independently of LUNA playlists
@@ -50,8 +50,8 @@ away from loop edges to move the playhead.
 
 In **⚙ Settings**, **Session Markers** shows LUNA’s markers and updates as you edit them in
 LUNA. **Drum Markers** shows a separate set saved with the session and
-shared across tracks in this editor. The session lane starts visible and
-the drum lane starts hidden. The editor remembers each choice locally.
+shared across tracks in this editor. The **Session markers** lane starts visible and
+the **Drum markers** lane starts hidden. The editor remembers each choice locally.
 
 - Click a marker or empty space in either lane to move the playhead there.
 - In the drum lane, click **+** to add a marker at the playhead or
@@ -368,8 +368,9 @@ const rendered = applyTransforms(
 - Humanize runs after quantize. The seed and note ID determine independent
   timing and velocity offsets for positive amounts. Negative `maxVelocityChange`
   compresses toward the mean base velocity of all notes in that scope, reaching
-  full compression at −30 and below. Timing stops at zero and MIDI velocity
-  stays within 1–127 in whole steps.
+  full compression at −30 and below. Timing stops at zero for notes that start within a clip. Hidden notes retained
+  before the start of a split or trimmed clip keep their positions unless you
+  move them explicitly. MIDI velocity stays within 1–127 in whole steps.
 - Each result preserves the canonical fields and adds `startBeats`, `tick` and
   `velocity`. Only `tick` rounds to the nearest tick. Setting amounts to zero
   restores the exact base timing and velocity. The default `ticksPerBeat` is

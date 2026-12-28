@@ -159,7 +159,8 @@ export class TrackEngine {
     const ids = new Set(noteIds);
     const rendered = this.getRenderedNotes();
     for (const note of rendered) {
-      if (ids.has(note.id)) deltaBeats = Math.max(deltaBeats, -note.startBeats);
+      if (ids.has(note.id))
+        deltaBeats = Math.max(deltaBeats, -Math.max(0, note.startBeats));
     }
     return this.edit('Move notes', { notes: this.doc.notes.map((n, i) => ids.has(n.id)
       ? { ...n, baseStartBeats: rendered[i].startBeats + deltaBeats, manualTiming: true } : n) });

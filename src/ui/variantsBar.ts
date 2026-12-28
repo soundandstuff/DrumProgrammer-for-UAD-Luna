@@ -49,6 +49,16 @@ export function mountVariantsBar(adapter: LunaAdapter, lock: EditLock,
     if (!signal.aborted && active && track === adapter.trackId && notes.value !== (active.notes ?? ''))
       void adapter.updateVariantMeta(active.id, { notes: notes.value }).catch(failed);
   };
+  let hovered: number | null = null;
+  function renderStars() {
+    const rating = hovered ?? active?.rating ?? 0;
+    stars.forEach((star, i) => {
+      const filled = i < rating;
+      star.textContent = filled ? '★' : '☆';
+      star.classList.toggle('filled', filled);
+      star.setAttribute('aria-pressed', String(active?.rating === i + 1));
+    });
+  }
   const stars = [1, 2, 3, 4, 5].map(value => {
     const star = document.createElement('button');
     star.title = value + (value === 1 ? ' star' : ' stars');
@@ -58,8 +68,17 @@ export function mountVariantsBar(adapter: LunaAdapter, lock: EditLock,
       const rating = active.rating === value ? 0 : value;
       void adapter.updateVariantMeta(active.id, { rating }).catch(failed);
     };
+    star.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'touch') return;
+      hovered = value;
+      renderStars();
+    });
     editor.querySelector('.actions')!.append(star);
     return star;
+  });
+  editor.querySelector('.actions')!.addEventListener('pointerleave', () => {
+    hovered = null;
+    renderStars();
   });
 
   function updateButtons() {
@@ -80,10 +99,8 @@ export function mountVariantsBar(adapter: LunaAdapter, lock: EditLock,
     if (active) {
       if (switched || document.activeElement !== name) name.value = active.name;
       if (switched || document.activeElement !== notes) notes.value = active.notes ?? '';
-      stars.forEach((star, i) => {
-        star.textContent = i < (active?.rating ?? 0) ? '★' : '☆';
-        star.setAttribute('aria-pressed', String(active?.rating === i + 1));
-      });
+      if (switched) hovered = null;
+      renderStars();
     }
     for (const [id, row] of rows) {
       if (variants.some(v => v.id === id)) continue;
