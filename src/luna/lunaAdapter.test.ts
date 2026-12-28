@@ -32,6 +32,20 @@ async function setup(pitches = [42, 120], incomplete = false) {
   return { adapter, engine: adapter.engine, mock, client, session, track, midi: clip.midi };
 }
 
+it('writes valid loop ranges in ticks and toggles looping independently', async () => {
+  const { adapter, session } = await setup();
+  const setLoop = vi.spyOn(session.transport, 'setLoop');
+  await adapter.setLoop(3, 3);
+  await adapter.setLoop(4, 2);
+  await adapter.setLoop(-1, 2.125);
+  expect(setLoop).toHaveBeenCalledTimes(1);
+  expect(setLoop).toHaveBeenCalledWith(0, Math.round(2.125 * Luna.TICKS_PER_BEAT));
+  await adapter.setLooping(true);
+  expect(adapter.loopRange).toEqual({ active: true, startBeats: 0, stopBeats: 2.125 });
+  await adapter.setLooping(false);
+  expect(adapter.loopRange.active).toBe(false);
+});
+
 it('seeks in session ticks without moving the subscribed loop range', async () => {
   const { adapter, session } = await setup();
   const transport = session.transport, beat = Luna.TICKS_PER_BEAT;

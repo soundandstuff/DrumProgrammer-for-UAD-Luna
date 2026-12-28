@@ -15,6 +15,39 @@ export function zoomScrollLeftAt(scrollLeft: number, cursorOffsetX: number, oldZ
   return Math.max(0, beatX(anchorBeat, newZoom) - cursorOffsetX);
 }
 
+export function followScrollLeft(playheadX: number, left: number, width: number, maxLeft: number, playing: boolean) {
+  const offset = playheadX - left;
+  if (width <= 0 || (offset >= (playing ? 0 : 24) && offset < width - 24)) return null;
+  const target = playheadX - width * (playing ? 0.18 : 0.5);
+  return Math.min(maxLeft, Math.max(0, target));
+}
+
+export type LoopRange = { startBeats: number; stopBeats: number; active: boolean };
+export type LoopSnap = { step: number; lines: (start: number, stop: number) => number[] };
+
+function nearestLine(target: number, lines: number[]) {
+  return lines.reduce((best, line) =>
+    Math.abs(line - target) <= Math.abs(best - target) ? line : best, lines[0] ?? target);
+}
+
+export function loopBeat(beat: number, snap?: LoopSnap, min = 0, max = Infinity) {
+  const target = Math.max(min, Math.min(max, beat));
+  if (!snap) return target;
+  const span = Math.max(2, snap.step * 2);
+  const lines = snap.lines(target - span, target + span)
+    .filter(line => line >= min - 1e-9 && line <= max + 1e-9);
+  return nearestLine(target, lines);
+}
+
+export function resizeLoop(loop: LoopRange, edge: 'start' | 'stop', beat: number, snap?: LoopSnap) {
+  const step = snap?.step ?? 0.25;
+  if (edge === 'start') {
+    if (loop.stopBeats < step) return undefined;
+    return { ...loop, startBeats: loopBeat(beat, snap, 0, loop.stopBeats - step) };
+  }
+  return { ...loop, stopBeats: loopBeat(beat, snap, loop.startBeats + step) };
+}
+
 export type Point = { x: number; y: number };
 
 export function hitDiamond(point: Point, center: Point) {
@@ -33,7 +66,5 @@ export function marquee(a: Point, b: Point) {
 // Snap only the grabbed hit in session time. Clip boundaries constrain the whole group.
 export function dragDelta(anchor: number, delta: number, earliestStart: number, lines: number[] = []) {
   const target = anchor + delta;
-  const nearest = lines.reduce((best, line) =>
-    Math.abs(line - target) <= Math.abs(best - target) ? line : best, lines[0] ?? target);
-  return Math.max(-earliestStart, nearest - anchor);
+  return Math.max(-earliestStart, nearestLine(target, lines) - anchor);
 }

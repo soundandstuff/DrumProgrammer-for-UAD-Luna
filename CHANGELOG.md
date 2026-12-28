@@ -6,9 +6,15 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Follow** keeps the session playhead in view during navigation and playback.
+  It defaults to on and remembers your choice locally.
+- **Cmd+A** or **Ctrl+A** selects all hits on visible drum rows.
+- Drag the top ruler strip or Shift-drag to set and enable a loop. Drag
+  its edges to resize with optional **Snap**. Click **Loop** or double-click
+  the loop bar to toggle looping.
 - Press **T** or **Z** to zoom in or out, or hold **Option (Alt)** and
   scroll over the grid or velocity lane to zoom at the pointer.
-- Click or drag the bar and beat ruler to seek. The session playhead spans
+- Click or drag the lower ruler ticks to seek. The session playhead spans
   the ruler, drum grid and velocity lane.
 - The ruler and grid show LUNA’s loop range even when looping is off.
 - **Play From Stop** stays in sync with LUNA’s **Play From Stop Location** preference.
@@ -72,8 +78,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Zoom is ignored while dragging or selecting drum hits, and toggling the loop
-  no longer shifts the horizontal view on short tracks.
+- Zoom is ignored while dragging or selecting drum hits or dragging in the
+  ruler, and toggling the loop no longer shifts the horizontal view on short
+  tracks.
 - **Swing** now delays off-beat hits at 0% Strength while preserving their
   timing offsets.
 - Double-clicking Humanize Vel now saves zero even if the first click is still saving.

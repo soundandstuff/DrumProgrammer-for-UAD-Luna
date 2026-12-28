@@ -17,13 +17,25 @@ Hold **Option (Alt)** and scroll over the grid or velocity lane to zoom
 around the beat under the pointer.
 
 The playhead follows LUNA across the bar ruler, grid and velocity lane.
-Click or drag on the ruler to move it without changing the loop marks.
+**Follow** scrolls the view as you navigate or play. It starts on and the
+editor remembers your choice locally. Click or drag the lower ruler ticks
+away from loop edges to move the playhead.
+
+Drag the top strip of the ruler or **Shift-drag** anywhere on the ruler
+to set a loop and enable looping. Drag either edge to resize the range.
+**Snap** uses the current grid division and modifier for both gestures.
+Click **Loop** or double-click the loop bar to toggle looping without
+changing the range.
 The ruler shows the loop range in amber when looping is on and in a muted
 color when it’s off. Shading and boundary lines mark the same range behind the hits.
 
 **Play From Stop** switches LUNA’s **Play From Stop Location** preference
 on or off. When it’s on, playback resumes where you stopped. Changes in
 LUNA also update the button.
+
+Press **Cmd+A** (Mac) or **Ctrl+A** (Windows) to select all hits on visible
+rows across the track, including hits outside the viewport. **Scope** switches
+to **Selection** and **Note Vel** updates for those hits.
 
 Hold the speaker icon at the right of a row to audition its note. With the icon focused, hold
 Space or Enter. Release to stop.

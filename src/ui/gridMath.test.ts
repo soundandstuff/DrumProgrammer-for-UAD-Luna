@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { parseDrumMapCsv } from '../domain/mapParser';
-import { dragDelta, hitDiamond, marquee, xBeat, zoomScrollLeft, zoomScrollLeftAt } from './gridMath';
+import { dragDelta, followScrollLeft, hitDiamond, loopBeat, marquee, resizeLoop, xBeat, zoomScrollLeft, zoomScrollLeftAt } from './gridMath';
 import { visibleRows } from './rowFilter';
 
 it('anchors zoom at the center beat after scrolling and pins the left edge', () => {
@@ -58,4 +58,36 @@ it('snaps the session anchor or moves freely, clamping once across clips', () =>
   expect(dragDelta(8.1, 0.2, 0.1)).toBeCloseTo(0.2);
   expect(dragDelta(8.1, -1, 0.1, [7, 7.25])).toBe(-0.1);
   expect(dragDelta(8.1, -1, 0.1)).toBe(-0.1);
+});
+
+it('centers navigation near either edge and clamps to the available scroll range', () => {
+  const follow = (x: number) => followScrollLeft(x, 400, 500, 1000, false);
+  expect(follow(410)).toBe(160);
+  expect(follow(600)).toBeNull();
+  expect(follow(890)).toBe(640);
+  expect(follow(0)).toBe(0);
+  expect(follow(1700)).toBe(1000);
+});
+
+it('pages during playback at the right margin or on a loop back outside the view', () => {
+  const follow = (x: number) => followScrollLeft(x, 400, 500, 1000, true);
+  expect(follow(405)).toBeNull();
+  expect(follow(880)).toBe(790);
+  expect(follow(300)).toBe(210);
+});
+
+it('snaps to session lines and keeps a full step against an off-grid loop edge', () => {
+  const snap = { step: 0.5, lines: () => [0, 0.5, 1, 1.5, 2] };
+  const loop = { active: false, startBeats: 0.6, stopBeats: 1.9 };
+  expect(loopBeat(1.26, snap)).toBe(1.5);
+  expect(resizeLoop(loop, 'start', 3, snap)?.startBeats).toBe(1);
+  expect(resizeLoop(loop, 'stop', 0, snap)?.stopBeats).toBe(1.5);
+});
+
+it('allows free loop movement down to zero with a quarter-beat resize minimum', () => {
+  const loop = { active: true, startBeats: 1, stopBeats: 2 };
+  expect(loopBeat(0.37)).toBe(0.37);
+  expect(resizeLoop(loop, 'start', -1)?.startBeats).toBe(0);
+  expect(resizeLoop(loop, 'start', 4)?.startBeats).toBe(1.75);
+  expect(resizeLoop(loop, 'stop', 0)?.stopBeats).toBe(1.25);
 });
