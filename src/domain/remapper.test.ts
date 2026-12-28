@@ -16,11 +16,23 @@ function notes(map: DrumMap, ...pitches: number[]) {
   })), map);
 }
 
-it('round-trips the four built-in maps through the JSON parser', () => {
-  expect(BUILT_IN_MAPS).toEqual([gm, ml, sd3, ggd]);
+it('keeps the core maps first and round-trips the entire catalog', () => {
+  expect(BUILT_IN_MAPS).toHaveLength(100);
+  expect(BUILT_IN_MAPS.slice(0, 4)).toEqual([gm, ml, sd3, ggd]);
+  expect(new Set(BUILT_IN_MAPS.map(map => map.id)).size).toBe(100);
+  expect(ggd.entries.find(entry => entry.midi === 37)?.name).toBe('Snare Sidestick');
   for (const map of BUILT_IN_MAPS) {
+    expect(map.vendor?.trim()).toBeTruthy();
     expect(parseDrumMapJson(JSON.stringify(map))).toEqual(map);
   }
+});
+
+it('ranks the full catalog consistently regardless of input order', () => {
+  const rank = (maps: readonly DrumMap[]) => detectBestSourceMap([36], maps, sd3.id);
+  const ranked = rank(BUILT_IN_MAPS);
+  expect(ranked[0]).toMatchObject({ map: sd3, matched: 1, percent: 100 });
+  expect(ranked.find(item => item.matched && item.unused === ggd.entries.length - 1)?.map).toBe(ggd);
+  expect(ranked.map(item => item.map.id)).toEqual(rank([...BUILT_IN_MAPS].reverse()).map(item => item.map.id));
 });
 
 it('detects supported plugin names and excludes other products and versions', () => {

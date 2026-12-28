@@ -6,6 +6,7 @@ import { bindSlider } from './slider';
 import { detectBestSourceMap } from '../domain/remapper';
 import { BUILT_IN_MAPS } from '../domain/builtInMaps';
 import type { MapStore } from '../luna/mapStore';
+import { populateMapPicker, populateSourceMapPicker } from './mapPicker';
 import { mountRemapPanel } from './remapPanel';
 import { gridBeats, type GridDivision, type GridModifier, type RenderedNote } from '../domain/transform';
 import type { LunaAdapter } from '../luna/lunaAdapter';
@@ -95,21 +96,13 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     source.hidden = !trackId || engine.sourceMapConfirmed || !pitches.length;
     if (source.hidden) return;
     const ranked = detectBestSourceMap(pitches, maps, adapter.sourceHint);
-    library.replaceChildren(...ranked.map(({ map, percent }) =>
-      new Option(map.name + ' (' + percent + '% matched)', map.id)));
-    if (choice) library.value = choice;
+    populateSourceMapPicker(library, ranked, choice);
   }
 
   function updatePicker() {
     const active = trackId && engine.activeMap;
     const available = active && !maps.some(m => m.id === active.id) ? [...maps, active] : maps;
-    picker.replaceChildren(...available.map(map => {
-      const option = document.createElement('option');
-      option.value = map.id;
-      option.textContent = map.name;
-      return option;
-    }));
-    picker.value = active ? active.id : '';
+    populateMapPicker(picker, available, active ? active.id : undefined);
   }
 
   async function catalog(upload?: File) {
