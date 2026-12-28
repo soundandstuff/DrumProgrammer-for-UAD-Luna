@@ -186,7 +186,9 @@ export class TrackEngine {
     const notes = this.doc.notes.map(note => {
       if (!matches(note)) return note;
       const next = { ...note };
-      if (entry.quantize?.strength || entry.humanize?.maxOffsetBeats) delete next.manualTiming;
+      if (entry.quantize?.strength || entry.quantize?.swing || entry.humanize?.maxOffsetBeats) {
+        delete next.manualTiming;
+      }
       if (entry.humanize?.maxVelocityChange) delete next.manualVelocity;
       return next;
     });
@@ -199,6 +201,11 @@ export class TrackEngine {
 
   setHumanize(humanize: HumanizeConfig, scope: TransformScope = { kind: 'track' }) {
     return this.edit('Humanize', this.transformPatch({ scope, humanize, quantize: null }));
+  }
+
+  previewQuantize(quantize: QuantizeConfig, scope: TransformScope = { kind: 'track' }): RenderedNote[] {
+    const { notes, transforms } = this.transformPatch({ scope, quantize, humanize: null });
+    return applyScopedTransforms(notes, transforms);
   }
 
   previewHumanize(humanize: HumanizeConfig, scope: TransformScope = { kind: 'track' }): RenderedNote[] {

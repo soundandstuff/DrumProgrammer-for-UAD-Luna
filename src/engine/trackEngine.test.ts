@@ -166,6 +166,28 @@ it('confirms an imported source without writing MIDI or collapsing alternative p
   expect(engine.sourceMapConfirmed).toBe(true);
 });
 
+it('previews swing on a manually moved selection without editing until commit', async () => {
+  const commit = vi.fn(async () => {});
+  const engine = new TrackEngine(commit);
+  engine.loadFromClips('kit', ['a', 'b'].map(id => ({
+    id, clipId: 'clip', pitch: 36, channel: 9, muted: false,
+    startBeats: 1, velocity: 80, durationBeats: 0.1,
+  })), getBuiltInMap('gm')!);
+  await engine.moveNotes(['a'], 0.125);
+  commit.mockClear();
+  const before = engine.document;
+  const config = { gridBeats: 1, strength: 0, swing: 0.5 };
+  const scope = { kind: 'selection' as const, noteIds: ['a'] };
+  const preview = engine.previewQuantize(config, scope).map(n => n.startBeats);
+  expect(preview).toEqual([1.375, 1]);
+  expect(engine.document).toEqual(before);
+  expect(commit).not.toHaveBeenCalled();
+
+  await engine.setQuantize(config, scope);
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(engine.getRenderedNotes().map(n => n.startBeats)).toEqual(preview);
+});
+
 it('previews scoped humanize over manual velocities without saving or changing the document', async () => {
   const commit = vi.fn(async () => {});
   const engine = new TrackEngine(commit);

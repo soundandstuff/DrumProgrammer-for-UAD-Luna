@@ -3,7 +3,7 @@ import { detectBestSourceMap } from '../domain/remapper';
 import { BUILT_IN_MAPS } from '../domain/builtInMaps';
 import type { MapStore } from '../luna/mapStore';
 import { mountRemapPanel } from './remapPanel';
-import type { GridModifier } from '../domain/transform';
+import type { GridModifier, RenderedNote } from '../domain/transform';
 import type { LunaAdapter } from '../luna/lunaAdapter';
 import { velocityColor } from './velocityMath';
 import { mountVelocityLane } from './velocityLane';
@@ -50,6 +50,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const selected = new Set<string>();
   let trackId: string | undefined;
   let hits: Hit[] = [];
+  let previewBeats: Map<string, number> | undefined;
   let previewVelocities: Map<string, number> | undefined;
   const velocityOf = (hit: Hit) => previewVelocities?.get(hit.id) ?? hit.velocity;
   let gesture: Gesture | undefined;
@@ -165,16 +166,40 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     },
   };
   const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal);
+  function clearPreview() {
+    previewBeats = undefined;
+    previewVelocities = undefined;
+  }
+
+  function previewTransform(render: () => RenderedNote[] | null) {
+    clearPreview();
+    try {
+      const notes = render();
+      if (notes) {
+        const offsets = adapter.clipOffsets;
+        previewBeats = new Map();
+        previewVelocities = new Map();
+        for (const note of notes) {
+          // Incomplete notes keep their timing on commit.
+          if (note.durationBeats) {
+            previewBeats.set(note.id, (offsets.get(note.clipId) ?? 0) + note.startBeats);
+          }
+          previewVelocities.set(note.id, note.velocity);
+        }
+      }
+    } catch (error) {
+      clearPreview();
+      report(error);
+    }
+    velocityLane.readout();
+    draw();
+  }
+
   const transforms = mountTransformBar(main, lock,
-    (config, scope) => adapter.engine.setQuantize(config, scope),
-    (config, scope) => adapter.engine.setHumanize(config, scope), options.signal,
-    (config, scope) => {
-      previewVelocities = config
-        ? new Map(engine.previewHumanize(config, scope).map(note => [note.id, note.velocity]))
-        : undefined;
-      velocityLane.readout();
-      draw();
-    });
+    (config, scope) => engine.setQuantize(config, scope),
+    (config, scope) => engine.setHumanize(config, scope), options.signal,
+    (config, scope) => previewTransform(() => config && engine.previewHumanize(config, scope)),
+    (config, scope) => previewTransform(() => config && engine.previewQuantize(config, scope)));
   const remap = mountRemapPanel(main,
     choices => lock.commit(() => engine.applyUnmatchedDecisions(choices)),
     () => { if (!blocking()) engine.preview(); }, options.signal);
@@ -257,10 +282,14 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const stems = [];
     for (const hit of hits) {
       const active = selected.has(hit.id);
-      const px = x(hit.beat + (active && gesture ? gesture.delta : 0)), py = rowY(hit.row);
+      const start = previewBeats?.get(hit.id) ?? hit.beat;
+      const positionX = x(start + (active && gesture ? gesture.delta : 0));
+      // Share the stem's device-pixel center even at fractional beats and scroll offsets.
+      const viewportX = Math.round((positionX - left) * scale) / scale;
+      const px = left + viewportX, py = rowY(hit.row);
       if (px < left - radius || px > left + width + radius) continue;
       const velocity = velocityOf(hit);
-      stems.push({ id: hit.id, velocity, active, x: px - left });
+      stems.push({ id: hit.id, velocity, active, x: viewportX });
       if (py < top - radius || py > top + height + radius) continue;
       ctx.fillStyle = colors.checked ? velocityColor(velocity)
         : active ? '#FFBB00' : `rgba(229,245,255,${0.3 + velocity / 182})`;
@@ -317,7 +346,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     release();
     velocityLane.cancel();
     transforms.cancel();
-    previewVelocities = undefined;
+    clearPreview();
     finishGridGesture();
   }
 
