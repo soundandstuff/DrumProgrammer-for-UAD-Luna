@@ -12,6 +12,8 @@ export interface DrumMap {
   id: string;
   name: string;
   vendor?: string;
+  userPreset?: boolean;
+  tags?: string[];
   entries: DrumMapEntry[];
 }
 

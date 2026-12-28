@@ -2,12 +2,19 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.4.1] - 2026-12-28
+
+### Added
+
+- The Drum Map menu opens a submenu for each library. **User Presets**
+  keeps imports and custom maps separate in all three pickers (PR #26).
+- Add or reuse tags, filter presets by tag, and keep tags in JSON maps
+  and bundles (PR #26).
 
 ### Fixed
 
 - Remapping and other MIDI edits now preserve hidden notes before the start of
-  split or trimmed clips. If LUNA does not apply an edit, the error identifies
+  split or trimmed clips (PR #25). If LUNA does not apply an edit, the error identifies
   the clip and the mismatched note.
 - Dragging a selection that includes hidden notes before a clip start moves
   the selection by the dragged amount instead of jumping forward.

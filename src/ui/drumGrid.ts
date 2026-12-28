@@ -8,7 +8,8 @@ import { bindSlider } from './slider';
 import { detectBestSourceMap } from '../domain/remapper';
 import { BUILT_IN_MAPS } from '../domain/builtInMaps';
 import type { MapStore } from '../luna/mapStore';
-import { populateMapPicker, populateSourceMapPicker } from './mapPicker';
+import { mountMapMenu } from './mapMenu';
+import { populateSourceMapPicker } from './mapPicker';
 import { mountRemapPanel } from './remapPanel';
 import { gridBeats, type GridDivision, type GridModifier, type RenderedNote } from '../domain/transform';
 import type { LunaAdapter } from '../luna/lunaAdapter';
@@ -121,10 +122,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const { engine } = adapter;
   const tools = document.createElement('div');
   tools.id = 'maps';
-  tools.innerHTML = `<select aria-label="Drum map"></select><div id="map-actions"></div>
+  tools.innerHTML = `<div id="map-menu"></div><div id="map-actions"></div>
     <input hidden type="file" accept=".csv,.json,.mpreset,.xml">`;
   track.after(tools);
-  const picker = tools.querySelector('select')!;
   const file = tools.querySelector('input')!;
   let maps = BUILT_IN_MAPS;
   const source = document.querySelector<HTMLFieldSetElement>('#source')!;
@@ -144,13 +144,20 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     populateSourceMapPicker(library, ranked, choice);
   }
 
-  function availableMaps() {
-    const active = trackId && engine.activeMap;
-    return active && !maps.some(m => m.id === active.id) ? [...maps, active] : maps;
+  function currentMap() {
+    return maps.find(map => map.id === engine.activeMapId) ?? { ...engine.activeMap, userPreset: true };
   }
 
+  function availableMaps() {
+    return trackId && !maps.some(map => map.id === engine.activeMapId) ? [...maps, currentMap()] : maps;
+  }
+
+  const picker = mountMapMenu(tools.querySelector<HTMLElement>('#map-menu')!, availableMaps,
+    map => { if (map.id !== engine.activeMapId) void lock.commit(() => engine.requestMapSwitch(map)); },
+    map => mapActions.editTags(map), options.signal);
+
   function updatePicker() {
-    populateMapPicker(picker, availableMaps(), trackId ? engine.activeMapId : undefined);
+    picker.update(trackId ? currentMap() : undefined);
   }
 
   async function catalog(upload?: File) {
@@ -159,6 +166,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       if (options.signal.aborted) return;
       const added = BUILT_IN_MAPS.length + custom.length - maps.length;
       maps = [...BUILT_IN_MAPS, ...custom];
+      picker.close();
       updatePicker();
       updateSource();
       if (upload) status.textContent = added > 1 ? `Imported ${added} maps` : 'Imported ' + custom.at(-1)!.name;
@@ -171,11 +179,6 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     file.value = '';
     if (upload) void catalog(upload);
   }, options);
-  picker.addEventListener('change', () => {
-    const map = maps.find(m => m.id === picker.value);
-    picker.value = engine.activeMapId;
-    if (map) void lock.commit(() => engine.requestMapSwitch(map));
-  }, options);
 
   function blocking() {
     return !!owner || engine.saving || !trackId || options.signal.aborted;
@@ -183,9 +186,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function updateLock() {
     variants(blocking());
-    mapActions(blocking());
+    mapActions.update(blocking());
+    picker.setDisabled(blocking());
     transforms.setDisabled(engine.saving || (!!owner && owner !== 'slider'));
-    source.disabled = picker.disabled = remap.panel.disabled = blocking();
+    source.disabled = remap.panel.disabled = blocking();
   }
 
   const lock: EditLock & { readonly active: boolean } = {
@@ -233,15 +237,23 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     };
   }
 
-  const mapActions = mountMapActions(file, () => engine.activeMap, availableMaps, name =>
+  const mapActions = mountMapActions(file, currentMap, availableMaps, name =>
     lock.commit(async () => {
       const target = adapter.trackId;
-      const created = await store.createCustomMap(engine.activeMap, name);
+      const created = await store.createCustomMap(currentMap(), name);
       if (options.signal.aborted) return;
       maps = [...maps, created];
       updatePicker();
       updateSource();
       if (target === adapter.trackId) await engine.adoptMapCopy(created);
+    }), (map, tags) => lock.commit(async () => {
+      const updated = await store.updateTags(map, tags);
+      if (options.signal.aborted) return;
+      maps = maps.some(item => item.id === updated.id)
+        ? maps.map(item => item.id === updated.id ? updated : item)
+        : [...maps, updated];
+      updatePicker();
+      updateSource();
     }), midiContext, report, options.signal);
   const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal);
   function clearPreview() {
@@ -565,7 +577,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     refreshPending = false;
     cancel();
     if (trackId !== adapter.trackId) {
-      mapActions(true, true);
+      mapActions.update(true, true);
+      picker.close();
       choice = undefined;
       selected.clear();
       main.scrollTo(0, 0);

@@ -101,8 +101,17 @@ each move before dragging again. Use LUNA undo to revert.
 
 ## Switching drum maps
 
-The built-in catalog includes 100 drum maps grouped by vendor. The source
-picker lists the five best matches first.
+Open **Drum Map** in the toolbar and hover over or click a library to see
+its maps. The 100 built-in maps are grouped by vendor. Imports and custom
+maps appear under **User Presets** at the top of the menu, Source Map picker
+and MIDI export Target Library picker. **Best Matches** lists the five
+highest-ranked built-in source maps.
+
+Click **Tags** beside a user preset or choose **⋯ → Tags** for the active
+preset. Type a tag and press Enter or click **+**, or pick an existing tag.
+Click **×** to remove a tag, then **Save**. Click a tag at the top of
+**User Presets** to filter the list and click it again to clear the filter.
+Single-map JSON files and bundles keep tags. Editing tags leaves MIDI unchanged.
 
 When you first open a track with MIDI notes, choose the library that created
 the part. The percentage shows how many distinct pitches each built-in or
