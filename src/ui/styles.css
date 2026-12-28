@@ -249,16 +249,22 @@ canvas { display: block; touch-action: none; }
   display: flex;
   align-items: center;
   height: 100%;
+  overflow: hidden;
   border-left: 2px solid var(--accent);
 }
 .marker-chip button {
+  flex: none;
   border: 0;
   border-radius: 0 3px 3px 0;
   max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: #E1E7EB;
   background: var(--luna-list-color-selected-row);
 }
-.marker-chip:is(:hover, :focus-within) { z-index: 1; }
+.marker-chip button:first-child { flex-shrink: 1; min-width: 0; }
+.marker-chip:is(:hover, :focus-within) { z-index: 1; max-width: none !important; }
 .marker-chip button:hover { background: #505B63; }
 .marker-chip .delete-marker {
   opacity: 0;

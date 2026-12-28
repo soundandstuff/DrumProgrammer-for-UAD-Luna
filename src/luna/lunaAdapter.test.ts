@@ -53,29 +53,46 @@ it('follows native marker membership and property edits in session beats', async
   expect(changed).not.toHaveBeenCalled();
 });
 
-it('queues drum marker edits as session JSON independently of native markers', async () => {
+it('stores each drum marker as its own session record independently of native markers', async () => {
   const { adapter, session } = await setup();
   await session.addMarker(0, 'Intro');
   const native = adapter.sessionMarkers;
-  const field = session.storage.context('drum-programmer').value<string>('drum-markers', 'v1');
+  const store = session.storage.context('drum-programmer.markers');
   const changed = vi.fn();
   const stop = adapter.onMarkersChange(changed);
   const [later, first] = await Promise.all([adapter.addDrumMarker(3.125), adapter.addDrumMarker(-2, 'Intro')]);
   expect(later.name).toBe('Marker 1');
   expect(first.beat).toBe(0);
-  expect(field.value).toBe(JSON.stringify([first, later]));
+  expect(adapter.drumMarkers).toEqual([first, later]);
+  expect(changed).toHaveBeenCalled();
+  changed.mockClear();
+  await adapter.renameDrumMarker(later.id, ' Fill ');
+  await session.client.settled();
   expect(changed).toHaveBeenCalled();
   stop();
   changed.mockClear();
-  await adapter.renameDrumMarker(later.id, ' Fill ');
   await adapter.renameDrumMarker(later.id, ' ');
   await adapter.deleteDrumMarker(first.id);
   expect(adapter.drumMarkers).toEqual([{ ...later, name: 'Fill' }]);
-  expect(field.value).toBe(JSON.stringify(adapter.drumMarkers));
+  expect(store.records.value).toEqual([later.id]);
   expect(changed).not.toHaveBeenCalled();
   expect(adapter.sessionMarkers).toEqual(native);
-  await field.set('invalid');
+  await store.set(later.id, 'marker', 'invalid');
   expect(adapter.drumMarkers).toEqual([]);
+});
+
+it('keeps concurrent drum marker edits from two windows', async () => {
+  const { adapter, session } = await setup();
+  const other = new LunaAdapter(session);
+  onTestFinished(() => other.dispose());
+  await other.start();
+  const kept = await adapter.addDrumMarker(1, 'Verse');
+  const [added] = await Promise.all([adapter.addDrumMarker(2, 'Fill'), other.addDrumMarker(4, 'Chorus'),
+    other.renameDrumMarker(kept.id, 'Verse 1')]);
+  await other.deleteDrumMarker(added.id);
+  const expected = [{ ...kept, name: 'Verse 1' }, { id: expect.any(String), name: 'Chorus', beat: 4 }];
+  expect(adapter.drumMarkers).toEqual(expected);
+  expect(other.drumMarkers).toEqual(expected);
 });
 
 it('writes valid loop ranges in ticks and toggles looping independently', async () => {

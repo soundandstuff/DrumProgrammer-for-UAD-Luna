@@ -63,6 +63,7 @@ function addition(n: Row | ClipNote) {
 export class LunaAdapter {
   readonly engine = new TrackEngine((...args) => this.commit(...args));
   private store: Luna.StorageContext;
+  private markerStore: Luna.StorageContext;
   private midi: Luna.SendMidi;
   private held = new Set<Audition>();
   private clips: Luna.Clip[] = [];
@@ -82,6 +83,7 @@ export class LunaAdapter {
 
   constructor(private session: Luna.Session, private luna?: Luna.Client) {
     this.store = session.storage.context('drum-programmer');
+    this.markerStore = session.storage.context('drum-programmer.markers');
     this.midi = new Luna.SendMidi(session.client);
   }
 
@@ -104,66 +106,67 @@ export class LunaAdapter {
     return result;
   }
 
-  private get markerField() { return this.store.value('drum-markers', 'v1'); }
+  private markerValue(id: string) { return this.markerStore.value(id, 'marker'); }
 
+  // One record per marker, so edits from the editor and the floating window never replace each other's markers.
   get drumMarkers(): DrumMarker[] {
-    const raw = this.markerField.value;
-    try {
-      const markers = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (!Array.isArray(markers)) return [];
-      return markers.filter(m => typeof m?.id === 'string' && typeof m.name === 'string'
-        && Number.isFinite(m.beat) && m.beat >= 0).map(({ id, name, beat }) => ({ id, name, beat }));
-    } catch {
-      return [];
+    const result: DrumMarker[] = [];
+    for (const id of this.markerStore.records.value ?? []) {
+      const raw = this.markerValue(id).value;
+      try {
+        const m = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (typeof m?.name === 'string' && Number.isFinite(m.beat) && m.beat >= 0)
+          result.push({ id, name: m.name, beat: m.beat });
+      } catch {}
     }
+    return result.sort((a, b) => a.beat - b.beat);
   }
 
   onMarkersChange(listener: () => void) {
     const native = this.session.markers?.onAnyChange(listener, { props: ['rowid', 'name', 'location', 'color'] });
-    const drum = this.markerField.onChange(listener);
-    return () => { native?.(); drum(); };
+    let fields: (() => void)[] = [];
+    const watchFields = () => {
+      for (const stop of fields) stop();
+      fields = (this.markerStore.records.value ?? []).map(id => this.markerValue(id).onChange(listener));
+    };
+    watchFields();
+    const records = this.markerStore.records.onChange(() => { watchFields(); listener(); });
+    return () => { native?.(); records(); for (const stop of fields) stop(); };
   }
 
-  // Queue the read as well as the write so consecutive edits see the confirmed list.
-  private editMarkers<T extends DrumMarker | undefined>(edit: (markers: DrumMarker[]) => T) {
-    const work = this.markerWork.then(async () => {
-      const markers = this.drumMarkers;
-      const changed = edit(markers);
-      if (changed) {
-        const method = this.markerField.value === undefined ? 'add' : 'set';
-        await this.store[method]('drum-markers', 'v1', JSON.stringify(markers));
-      }
-      return changed;
-    });
+  // Queue edits so consecutive edits from this window see the confirmed markers (e.g. for default names).
+  private editMarkers<T>(edit: (markers: DrumMarker[]) => Promise<T>) {
+    const work = this.markerWork.then(() => edit(this.drumMarkers));
     this.markerWork = work.catch(() => {});
     return work;
   }
 
+  private writeMarker(method: 'add' | 'set', { id, name, beat }: DrumMarker) {
+    return this.markerStore[method](id, 'marker', JSON.stringify({ name, beat }));
+  }
+
   async addDrumMarker(beat: number, name?: string): Promise<DrumMarker> {
-    return this.editMarkers(markers => {
+    return this.editMarkers(async markers => {
       let next = markers.length + 1;
       while (markers.some(m => m.name === 'Marker ' + next)) next++;
       const marker = { id: crypto.randomUUID(), name: name?.trim() || 'Marker ' + next,
         beat: Number.isFinite(beat) ? Math.max(0, beat) : 0 };
-      markers.push(marker);
-      markers.sort((a, b) => a.beat - b.beat);
+      await this.writeMarker('add', marker);
       return marker;
     });
   }
 
   async renameDrumMarker(id: string, name: string): Promise<void> {
     if (!name.trim()) return;
-    await this.editMarkers(markers => {
+    await this.editMarkers(async markers => {
       const marker = markers.find(m => m.id === id);
-      if (marker) marker.name = name.trim();
-      return marker;
+      if (marker) await this.writeMarker('set', { ...marker, name: name.trim() });
     });
   }
 
   async deleteDrumMarker(id: string): Promise<void> {
-    await this.editMarkers(markers => {
-      const index = markers.findIndex(m => m.id === id);
-      if (index >= 0) return markers.splice(index, 1)[0];
+    await this.editMarkers(async markers => {
+      if (markers.some(m => m.id === id)) await this.markerStore.remove(id);
     });
   }
 
@@ -270,7 +273,7 @@ export class LunaAdapter {
 
   async start() {
     await Promise.all([this.session.playlists.load(), this.session.undoHistory.load(),
-      this.store.load(), this.session.markers?.load().catch(() => {})]);
+      this.store.load(), this.markerStore.load(), this.session.markers?.load().catch(() => {})]);
     for (const entry of this.session.undoHistory.items) this.history.add(entry.id);
     this.work = this.sync();
     await this.work;

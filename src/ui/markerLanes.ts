@@ -3,6 +3,7 @@ import { loopBeat, type LoopSnap } from './gridMath';
 
 type Marker = SessionMarker | DrumMarker;
 type Chip = { element: HTMLElement; label: HTMLButtonElement; beat: number };
+const minChipWidth = 16;
 
 export function mountMarkerLanes(main: HTMLElement, grid: HTMLCanvasElement, adapter: LunaAdapter,
                                  toBeat: (pixel: number) => number, pixel: (beat: number) => number,
@@ -121,7 +122,17 @@ export function mountMarkerLanes(main: HTMLElement, grid: HTMLCanvasElement, ada
       if (!visible) return;
       controls.style.flexBasis = grid.getBoundingClientRect().left - row.getBoundingClientRect().left + 'px';
       track.style.width = width + 'px';
-      for (const chip of chips.values()) chip.element.style.left = pixel(chip.beat) + 'px';
+      // Nudge chips that would start inside the previous one and clip that one to the gap,
+      // so every marker keeps a clickable sliver; hovering a chip shows it whole.
+      let previous: Chip | undefined, previousLeft = -Infinity;
+      for (const chip of [...chips.values()].sort((a, b) => a.beat - b.beat)) {
+        const left = Math.max(pixel(chip.beat), previousLeft + minChipWidth);
+        chip.element.style.left = left + 'px';
+        chip.element.style.maxWidth = '';
+        if (previous) previous.element.style.maxWidth = left - previousLeft + 'px';
+        previous = chip;
+        previousLeft = left;
+      }
     }
 
     return { row, controls, track, update, draw, get end() { return visible ? end : 0; } };

@@ -33,6 +33,8 @@ the drum lane starts hidden. The editor remembers each choice locally.
   to save, or press **Escape** to cancel.
 - Hover over a drum marker and click **×** to delete it. You can also
   **Option-click (Alt-click)** or right-click it.
+- Markers at or near the same position sit side by side so each stays
+  clickable. Hover over one to see its full name.
 
 Drag the top strip of the ruler or **Shift-drag** anywhere on the ruler
 to set a loop and enable looping. Drag either edge to resize the range.

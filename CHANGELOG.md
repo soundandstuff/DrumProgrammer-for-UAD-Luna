@@ -8,7 +8,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Session Markers** shows live LUNA markers. **Drum Markers** lets you
   add, rename and delete editor-only markers saved with the session.
-  Toggle each lane independently and click any marker to seek.
+  Toggle each lane independently and click any marker to seek. Edits from
+  the editor and the floating window never overwrite each other, and
+  markers at the same position stay individually clickable.
 - **Follow** keeps the session playhead in view during navigation and playback.
   It defaults to on and remembers your choice locally.
 - **Cmd+A** or **Ctrl+A** selects all hits on visible drum rows.
