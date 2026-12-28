@@ -110,6 +110,10 @@ button:active, [role=status] { color: var(--luna-list-color-current); }
 }
 .slider-label { gap: 7px; padding-right: 5px; }
 #zoom { width: 90px; }
+#guide { display: flex; gap: 6px; align-items: center; }
+#guide-track { width: 124px; text-overflow: ellipsis; }
+#guide [hidden] { display: none; }
+#guide output { width: 26px; text-align: right; }
 
 main {
   flex: 1;

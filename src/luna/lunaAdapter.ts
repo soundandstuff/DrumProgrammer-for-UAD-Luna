@@ -1,3 +1,4 @@
+import { watchGuide, type GuideSegment } from './audioGuide';
 import { detectBuiltInMapForPlugin, getBuiltInMap } from '../domain/builtInMaps';
 import { LUNA_TICKS_PER_BEAT as beat } from '../domain/transform';
 import { TrackEngine, render, type ClipNote, type Document } from '../engine/trackEngine';
@@ -93,6 +94,19 @@ export class LunaAdapter {
   get clipOffsets() { return new Map(this.clips.map(c => [c.id, (c.start.value ?? 0) / beat])); }
   get playheadBeats() { return this.session.transport.tick / beat; }
   get isPlaying() { return this.session.transport.playing.value === true; }
+
+  get audioTracks() {
+    return this.session.tracks.items.filter(t => t.trackType.value === 'audio')
+      .map(t => ({ id: t.id, name: t.name.value || t.id }));
+  }
+
+  onAudioTracksChange(listener: () => void) {
+    return this.session.tracks.onAnyChange(listener, { props: ['name', 'trackType'] });
+  }
+
+  watchGuide(id: string, publish: (segments: GuideSegment[]) => void) {
+    return watchGuide(this.session, id, publish);
+  }
 
   get sessionMarkers(): SessionMarker[] {
     const result: SessionMarker[] = [];

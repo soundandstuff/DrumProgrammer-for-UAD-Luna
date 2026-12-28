@@ -1,3 +1,4 @@
+import { mountGuide } from './guideWaveform';
 import { mountMarkerLanes } from './markerLanes';
 import { mountRuler } from './ruler';
 import { bindSlider } from './slider';
@@ -257,6 +258,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     return { step: gridBeats(division.value as GridDivision, modifier.value as GridModifier), lines };
   }
 
+  const guide = mountGuide(adapter, draw, resize, options.signal);
   const ruler = mountRuler(main, canvas, velocityLane.lane, adapter, beat, pixel, getSnap, draw,
     report, options.signal);
   const markers = mountMarkerLanes(main, canvas, adapter, beat, pixel, getSnap, resize, report, options.signal);
@@ -307,6 +309,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     ctx.resetTransform();
     ctx.clearRect(0, 0, w, h);
     const left = main.scrollLeft, top = main.scrollTop;
+    guide.draw(ctx, { left, zoom, width: w, scale }, h);
     viewportLeft = left;
     ctx.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
     const start = beat(left), stop = beat(left + width);
@@ -380,7 +383,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   let scrollBeforeZoom = 0;
 
   function updateExtent(minWidth = 0) {
-    const lastBeat = Math.max(end, markers.end, adapter.playheadBeats,
+    const lastBeat = Math.max(end, guide.end, markers.end, adapter.playheadBeats,
       sessionLoop.stopBeats > sessionLoop.startBeats ? sessionLoop.stopBeats : 0);
     const labelWidth = labels.offsetWidth;
     const visibleEnd = main.scrollLeft + (main.clientWidth - labelWidth);
@@ -644,5 +647,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     cancelAnimationFrame(frame);
     transforms.dispose();
     velocityLane.dispose();
+    canvas.width = 0;
+    labels.replaceChildren();
+    track.textContent = '';
   };
 }

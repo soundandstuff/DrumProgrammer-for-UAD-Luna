@@ -28,6 +28,10 @@
     <button id="follow" title="Link view with LUNA's session playhead" aria-pressed="true">Follow</button>
     <button id="session-markers-toggle" title="Show/hide LUNA Session Markers lane" aria-pressed="true">Session Markers</button>
     <button id="drum-markers-toggle" title="Show/hide second Drum-Editor-only Markers lane" aria-pressed="false">Drum Markers</button>
+    <div id="guide">
+      <select id="guide-track" aria-label="Audio guide track"><option value="">Guide: Off</option></select>
+      <div class="slider-label" hidden>Opacity<div id="guide-opacity"></div><output></output></div>
+    </div>
     <div class="slider-label">Zoom<div id="zoom"></div></div>
   </header>
   <fieldset id="source" hidden>

@@ -4,7 +4,15 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+This release brings timeline navigation, markers and audio references into the drum grid.
+
 ### Added
+
+- **Audio Guide Track Waveform Overlay** (PR #18) draws an audio track’s
+  waveform behind the drum hits. Choose a track with **Guide** and adjust
+  **Opacity** from 5% to 60%. Both settings are saved locally.
 
 - **Session Markers** shows live LUNA markers. **Drum Markers** lets you
   add, rename and delete editor-only markers saved with the session.
