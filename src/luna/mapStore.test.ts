@@ -65,21 +65,23 @@ it('persists a named copy and appends every bundled map with a fresh ID', async 
   }
 });
 
-it('updates and clears legacy tags in place without creating duplicate map IDs', async () => {
+it('keeps concurrent legacy tag edits from separate editors without duplicate map IDs', async () => {
   const mock = new Luna.MockEngine();
-  const legacy = { ...getBuiltInMap('ml-drums')!, id: 'legacy' };
-  mock.preferenceFiles.set('drum-programmer-maps', { maps: [legacy] });
-  const client = await Luna.connect({ port_: mock.port() });
+  const legacy = [{ ...getBuiltInMap('ml-drums')!, id: 'legacy-a' }, { ...getBuiltInMap('gm')!, id: 'legacy-b' }];
+  mock.preferenceFiles.set('drum-programmer-maps', { maps: legacy });
+  const first = await Luna.connect({ port_: mock.port() });
+  const second = await Luna.connect({ port_: mock.port() });
   try {
-    const store = new MapStore(client);
-    const [preset] = await store.load();
-    expect(preset.userPreset).toBe(true);
-    await store.updateTags(preset, ['Live']);
-    const [tagged] = await store.load();
-    expect(tagged.tags).toEqual(['Live']);
-    await store.updateTags(tagged, []);
-    expect(await store.load()).toEqual([{ ...preset, tags: [] }]);
+    const store = new MapStore(first);
+    const [a, b] = await store.load();
+    expect(a.userPreset).toBe(true);
+    await Promise.all([store.updateTags(a, ['Live']), new MapStore(second).updateTags(b, ['Rock'])]);
+    const tagged = await store.load();
+    expect(tagged.map(map => [map.id, map.tags])).toEqual([['legacy-a', ['Live']], ['legacy-b', ['Rock']]]);
+    await store.updateTags(tagged[0], []);
+    expect(await store.load()).toEqual([{ ...a, tags: [] }, { ...b, tags: ['Rock'] }]);
+    expect(await first.storage.context('drum-programmer-maps').get('maps')).toEqual(legacy);
   } finally {
-    await client.close();
+    await Promise.all([first.close(), second.close()]);
   }
 });

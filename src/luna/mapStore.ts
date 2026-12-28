@@ -17,18 +17,29 @@ export class MapStore {
     const node = await this.luna.raw.get(`/preferences/${this.context.name}`, { properties: true }) as {
       properties?: Record<string, { value: unknown }>;
     };
-    const stored = [...legacy];
-    for (const [key, { value }] of Object.entries(node.properties ?? {})) {
-      if (key.startsWith('map:') && value != null) stored.push(value);
+    const parse = (value: unknown): DrumMap => ({ ...parseDrumMapJson(JSON.stringify(value)), userPreset: true });
+    const maps = legacy.map(parse);
+    const legacyIndex = new Map<string, number>();
+    for (const [index, map] of maps.entries()) {
+      if (getBuiltInMap(map.id) || legacyIndex.has(map.id)) throw new Error('Duplicate drum map ID');
+      legacyIndex.set(map.id, index);
     }
-
-    const ids = new Set<string>();
-    return stored.map(value => {
-      const map = parseDrumMapJson(JSON.stringify(value));
+    // A per-map key overrides its legacy entry so legacy tag edits never rewrite the shared array.
+    const ids = new Set(legacyIndex.keys());
+    for (const [key, { value }] of Object.entries(node.properties ?? {})) {
+      if (!key.startsWith('map:') || value == null) continue;
+      const map = parse(value);
+      const index = legacyIndex.get(map.id);
+      if (index !== undefined) {
+        maps[index] = map;
+        legacyIndex.delete(map.id);
+        continue;
+      }
       if (getBuiltInMap(map.id) || ids.has(map.id)) throw new Error('Duplicate drum map ID');
       ids.add(map.id);
-      return { ...map, userPreset: true };
-    });
+      maps.push(map);
+    }
+    return maps;
   }
 
   private enqueue<T>(save: () => Promise<T>) {
@@ -49,16 +60,8 @@ export class MapStore {
   updateTags(map: DrumMap, tags: string[]) {
     return this.enqueue(async () => {
       if (getBuiltInMap(map.id)) throw new Error('Cannot tag a built-in map');
-      const legacy = (await this.context.get('maps')) ?? [];
-      if (!Array.isArray(legacy)) throw new Error('Invalid drum map catalog');
-      const index = legacy.findIndex(item => item.id === map.id);
       const updated = { ...map, userPreset: true, tags: normalizeTags(tags) };
-      if (index < 0) await this.context.set('map:' + map.id, updated);
-      else {
-        const maps = [...legacy];
-        maps[index] = updated;
-        await this.context.set('maps', maps);
-      }
+      await this.context.set('map:' + map.id, updated);
       return updated;
     });
   }
