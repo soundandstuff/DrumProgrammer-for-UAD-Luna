@@ -12,6 +12,16 @@ Turn on **Velocity Colors** to use the velocity lane’s color scale for the
 diamonds. Selected hits then have a white outline. The editor remembers this
 preference locally when browser storage is available.
 
+Use the **Guide** picker to choose an audio track while keeping your drum
+track focused. The Audio Guide Track Waveform Overlay shows the active
+playlist behind the grid so you can line up hits with transients. It follows
+clip edits, tempo changes, scrolling and zoom. Audio without a waveform
+overview leaves the grid clear.
+
+Adjust **Opacity** from 5% to 60% (default 25%) or choose **Guide: Off**
+to hide the waveform. The editor remembers both settings locally. If the
+saved track is missing from the session, the guide stays off.
+
 Press **T** to zoom in or **Z** to zoom out around the center beat.
 Hold **Option (Alt)** and scroll over the grid or velocity lane to zoom
 around the beat under the pointer.

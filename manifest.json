@@ -2,7 +2,7 @@
     "package_name": "Drum Programmer",
     "id": "com.soundandstuff.drum_programmer",
     "title": "Drum Programmer",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "manufacturer": "soundandstuff",
     "categories": [
         "MIDI"
@@ -12,14 +12,19 @@
     "min_luna_version": "3.1.2",
     "html": "index.html",
     "target": "editor",
-    "targets": ["editor", "window"],
+    "targets": [
+        "editor",
+        "window"
+    ],
     "floating": true,
     "show_with_session": true,
     "width": 1100,
     "height": 540,
     "min_width": 640,
     "min_height": 300,
-    "engines": ["luna"],
+    "engines": [
+        "luna"
+    ],
     "run_hidden": true,
     "unload_on_close": false
 }
