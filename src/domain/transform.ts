@@ -114,6 +114,11 @@ function quantizeStart(base: number, { gridBeats, strength, swing }: QuantizeCon
   // Each pair has fixed endpoints. Swing moves the middle point by up to half a step.
   const pair = Math.floor(base / (2 * gridBeats));
   const left = pair * 2 * gridBeats;
+  if (strength === 0 && swing > 0) {
+    // Delay the nearest straight off-beats without removing their timing offsets.
+    const offbeat = base >= left + gridBeats / 2 && base < left + 1.5 * gridBeats;
+    return offbeat ? base + gridBeats * (swing / 2) : base;
+  }
   const middle = left + gridBeats * (1 + swing / 2);
   const right = (pair + 1) * 2 * gridBeats;
 
@@ -147,7 +152,9 @@ function renderNote(
 ): RenderedNote {
   let startBeats = note.baseStartBeats;
   let velocity = note.baseVelocity;
-  if (!note.manualTiming && quantize?.strength) startBeats = quantizeStart(startBeats, quantize);
+  if (!note.manualTiming && quantize && (quantize.strength || quantize.swing)) {
+    startBeats = quantizeStart(startBeats, quantize);
+  }
 
   if (humanize && (humanize.maxOffsetBeats || humanize.maxVelocityChange)) {
     const random = noteRandom(humanize.seed, note.id);

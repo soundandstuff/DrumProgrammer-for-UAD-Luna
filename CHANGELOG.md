@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Drag **Quantize Strength**, **Swing** or **Humanize Timing** to preview
+  hit positions and aligned velocity stems before saving on release.
 - **Scope** follows selected hits, then MIDI clips in the LUNA timeline
   selection, then the track. Manual choices persist until the selection or track changes.
 - **Humanize Vel** compresses velocities toward the scope average on the left
@@ -57,8 +59,15 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reactive LUNA track, clip and instrument subscriptions, transactional MIDI
   edits, live audition and MockEngine integration tests.
 
+### Changed
+
+- **New variation** generates a fresh humanize pattern with the current
+  timing and velocity amounts. It replaces the seed button.
+
 ### Fixed
 
+- **Swing** now delays off-beat hits at 0% Strength while preserving their
+  timing offsets.
 - Double-clicking Humanize Vel now saves zero even if the first click is still saving.
 - The grid and saved edits preserve the MIDI timing and pitch of incomplete notes.
 - Humanize Vel displays saved values above ±30.

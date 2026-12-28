@@ -45,6 +45,15 @@ it('interpolates from base timing to the nearest grid point', () => {
   expect(ticks(1)).toEqual([480, 480]);
 });
 
+it('preserves off-beat offsets at zero strength and snaps to the swung grid at full strength', () => {
+  const notes = [0, 0.4375, 0.5625, 1, 1.5].map((start, i) => note(String(i), start));
+  const starts = (strength: number) =>
+    applyTransforms(notes, { gridBeats: 0.5, strength, swing: 0.5 }, null).map(n => n.startBeats);
+
+  expect(starts(0)).toEqual([0, 0.5625, 0.6875, 1, 1.625]);
+  expect(starts(1)).toEqual([0, 0.625, 0.625, 1, 1.625]);
+});
+
 it('selects the nearest swung point on both sides of the delayed subdivision', () => {
   const notes = [0.6, 0.9, 1.6, 1.9, 3.1].map((start, i) => note(String(i), start));
   const swung = applyTransforms(notes, { ...straight, swing: 1 }, null);

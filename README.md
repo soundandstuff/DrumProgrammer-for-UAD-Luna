@@ -97,14 +97,19 @@ check clips or choose **Use selected hits’ clips**. Press Escape or click
 outside to close it. Changing scope recalls the group’s settings without
 moving the grid or editing notes.
 
-- **Quantize** moves hits toward the chosen division. Strength controls how
-  far they move. Swing delays alternate grid points. These controls work
-  independently of the grid’s **Snap** setting.
+Drag **Quantize Strength**, **Swing** or **Humanize Timing** to see the
+diamonds and their velocity stems move together. Release to save the change
+as one edit in LUNA.
+
+- **Quantize** moves hits toward the chosen division independently of **Snap**.
+  At 0% Strength, **Swing** delays off-beat hits while preserving how early
+  or late you played them. On-beat hits stay put. Increase Strength to pull
+  hits toward the swung grid. **Reset quantize** returns both sliders to 0%.
 - **Humanize** varies timing in thousandths of a beat. Drag **Humanize Vel**
   right for seeded variation up to ±30 or left to bring velocities closer to
   the scope’s average. At −100%, hits converge on the rounded average.
   The slider snaps near zero. Double-click to reset it to zero. Handles,
-  **Note Vel** and **Velocity Colors** update as you drag. **Re-roll seed**
+  **Note Vel** and **Velocity Colors** update as you drag. **New variation**
   changes the random pattern while keeping both amounts.
 
 Notes with a missing note-off or zero length keep their timing and pitch.
@@ -243,8 +248,10 @@ const rendered = applyTransforms(
 - `gridBeats` and `gridTicks` accept divisions from `1_1` through `1_128` in
   powers of two. Modifiers are `normal` (default), `triplet` (⅔) and `dotted` (3/2).
 - The grid starts at beat zero. Swing runs from 0 (straight) to 1 (maximum,
-  delaying every second subdivision by half a step). Strength runs from 0
-  (original timing) to 1 (nearest swung point). Ties go to the later point.
+  delaying every second subdivision by half a step). At zero strength, only
+  hits nearest an unswung off-beat receive that delay. Positive strength
+  interpolates toward the nearest swung point, reaching it at 1. Ties go
+  to the later point.
 - Humanize runs after quantize. The seed and note ID determine independent
   timing and velocity offsets for positive amounts. Negative `maxVelocityChange`
   compresses toward the mean base velocity of all notes in that scope, reaching

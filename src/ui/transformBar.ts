@@ -59,7 +59,8 @@ export function formatVelocity(v: number) {
 export function mountTransformBar(main: HTMLElement, lock: EditLock,
   setQuantize: (config: QuantizeConfig, scope: TransformScope) => Promise<void>,
   setHumanize: (config: HumanizeConfig, scope: TransformScope) => Promise<void>, signal: AbortSignal,
-  previewHumanize?: (config: HumanizeConfig | null, scope: TransformScope) => void) {
+  previewHumanize?: (config: HumanizeConfig | null, scope: TransformScope) => void,
+  previewQuantize?: (config: QuantizeConfig | null, scope: TransformScope) => void) {
   const bar = document.createElement('fieldset');
   bar.id = 'transforms';
   bar.innerHTML = `
@@ -148,6 +149,7 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
       button.textContent = text;
       button.addEventListener('click', () => submit(action), options);
       controls.append(button);
+      return button;
     }
     async function submit(action: () => Promise<void>) {
       if (controls.disabled || bar.disabled) return;
@@ -200,7 +202,9 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     }
 
     controls.append('Quantize');
-    range('Strength', q.strength * 100, 100, '%', strength => setQuantize({ ...q, strength: strength / 100 }, scope));
+    range('Strength', q.strength * 100, 100, '%',
+      v => setQuantize({ ...q, strength: v / 100 }, scope),
+      v => previewQuantize?.(v === null ? null : { ...q, strength: v / 100 }, scope));
     const parts = gridParts(q.gridBeats);
     const division = document.createElement('select'), modifier = document.createElement('select');
     division.ariaLabel = 'Quantize division';
@@ -217,16 +221,21 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     division.addEventListener('change', setGrid, options);
     modifier.addEventListener('change', setGrid, options);
     controls.append(division, modifier);
-    range('Swing', q.swing * 100, 100, '%', swing => setQuantize({ ...q, swing: swing / 100 }, scope));
+    range('Swing', q.swing * 100, 100, '%',
+      v => setQuantize({ ...q, swing: v / 100 }, scope),
+      v => previewQuantize?.(v === null ? null : { ...q, swing: v / 100 }, scope));
     button('Reset quantize', () => setQuantize({ ...q, strength: 0, swing: 0 }, scope));
     controls.append('Humanize');
     const timing = h.maxOffsetBeats * 1000;
     range('Timing', timing, Math.max(125, Math.ceil(timing)), '‰',
-      v => setHumanize({ ...h, maxOffsetBeats: v / 1000 }, scope));
+      v => setHumanize({ ...h, maxOffsetBeats: v / 1000 }, scope),
+      v => previewHumanize?.(v === null ? null : { ...h, maxOffsetBeats: v / 1000 }, scope));
     range('Humanize Vel', h.maxVelocityChange, Math.max(30, Math.ceil(h.maxVelocityChange)), '±',
       v => setHumanize({ ...h, maxVelocityChange: v }, scope),
       v => previewHumanize?.(v === null ? null : { ...h, maxVelocityChange: v }, scope));
-    button(`Re-roll seed (${h.seed})`, () => setHumanize({ ...h, seed: h.seed + 1 }, scope));
+    const variation = button('New variation', () => setHumanize({ ...h, seed: h.seed + 1 }, scope));
+    variation.title = 'Generate a new random timing and velocity humanize variation';
+    variation.ariaLabel = 'New humanize variation';
     button('Reset humanize', () => setHumanize({ ...h, maxOffsetBeats: 0, maxVelocityChange: 0 }, scope));
     restoreFocus?.();
   }
