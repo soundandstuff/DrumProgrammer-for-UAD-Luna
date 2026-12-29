@@ -25,14 +25,21 @@ export function draftBounds(draft: ClipDraft): Bounds {
   }]]);
 }
 
+export type PasteHit = {
+  absoluteTick: number; pitch: number; articulationId: string | null; velocity: number;
+  durationBeats: number; channel: number; userMuted: boolean; exactPitch?: number;
+};
+
 export type NoteEdit =
+  | { kind: 'paste'; hits: PasteHit[]; draft?: ClipDraft }
+  | { kind: 'articulation'; pitches: Map<string, number> }
   | { kind: 'insert'; draft?: ClipDraft; beats: number[]; pitch: number; velocity: number; durationBeats: number }
   | { kind: 'delete'; noteIds: string[] }
   | { kind: 'nudge'; noteIds: string[]; deltaBeats: number };
 
 type Hit = RenderedNote & { pitch: number };
 const ticks = (beats: number) => Math.round(beats * beat);
-const position = (clipId: string, pitch: number, tick: number) => [clipId, pitch, tick].join(':');
+export const position = (clipId: string, pitch: number, tick: number) => [clipId, pitch, tick].join(':');
 
 export function editable(note: RenderedNote, bounds: Bounds) {
   const clip = bounds.get(note.clipId);
@@ -77,35 +84,45 @@ export function editTransforms(doc: TrackDocument, removed?: Set<string>) {
   return result.reverse();
 }
 
-export function planInsert(edit: Extract<NoteEdit, { kind: 'insert' }>, notes: Hit[], bounds: Bounds) {
-  const { pitch, velocity, durationBeats } = edit;
-  if (!Number.isInteger(velocity) || velocity < 1 || velocity > 127)
-    throw new RangeError('Velocity must be an integer from 1 to 127');
-  if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127 || !Number.isFinite(durationBeats))
-    throw new RangeError('Invalid hit pitch or duration');
+export function planInsert(edit: Extract<NoteEdit, { kind: 'insert' | 'paste' }>, notes: Hit[], bounds: Bounds) {
   const channels = Array<number>(16).fill(0);
   const occupied = new Map<string, Hit>();
   for (const note of notes) {
-    channels[note.channel]++;
+    if (editable(note, bounds)) channels[note.channel]++;
     occupied.set(position(note.clipId, note.pitch, note.tick), note);
   }
   const channel = channels.indexOf(Math.max(...channels));
+  const hits: PasteHit[] = edit.kind === 'paste' ? edit.hits : edit.beats.map(absolute => ({
+    absoluteTick: ticks(absolute), channel, articulationId: null, userMuted: false, pitch: edit.pitch,
+    velocity: edit.velocity, durationBeats: edit.durationBeats,
+  }));
   const existing = new Set<string>();
-  const added = new Map<string, { clipId: string; baseStartBeats: number; durationBeats: number }>();
-  for (const absolute of edit.beats) {
-    const clip = clipAt(bounds, absolute);
-    if (!clip) continue;
-    const tick = ticks(absolute) - ticks(clip.absoluteStart);
-    const key = position(clip.id, pitch, tick);
-    const hit = occupied.get(key);
-    if (hit) {
-      if (editable(hit, bounds)) existing.add(hit.id);
+  const added = new Set<string>();
+  const fresh = [];
+  const targets = edit.draft ? new Map([...(edit.kind === 'paste' ? bounds : []), ...draftBounds(edit.draft)]) : bounds;
+  for (const hit of hits) {
+    const { pitch, velocity, durationBeats, absoluteTick } = hit;
+    if (!Number.isInteger(velocity) || velocity < 1 || velocity > 127)
+      throw new RangeError('Velocity must be an integer from 1 to 127');
+    if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127 || !Number.isFinite(durationBeats))
+      throw new RangeError('Invalid hit pitch or duration');
+    const clip = clipAt(targets, absoluteTick / beat);
+    if (!clip) {
+      if (edit.kind === 'paste') throw new Error('Paste needs a clip at every target position');
       continue;
     }
+    const tick = absoluteTick - ticks(clip.absoluteStart);
+    const key = position(clip.id, pitch, tick);
+    const other = occupied.get(key);
+    if (other && editable(other, bounds)) existing.add(other.id);
+    if (other || added.has(key)) continue;
+    added.add(key);
     const length = Math.min(ticks(clip.lengthBeats) - tick, Math.max(1, ticks(durationBeats)));
-    added.set(key, { clipId: clip.id, baseStartBeats: tick / beat, durationBeats: length / beat });
+    fresh.push({ clipId: clip.id, baseStartBeats: tick / beat, durationBeats: length / beat,
+      originalMidi: pitch, channel: hit.channel, baseVelocity: velocity, userMuted: hit.userMuted,
+      articulationId: hit.articulationId, ...(hit.exactPitch != null && { exactPitch: pitch }) });
   }
-  return { existing, added: [...added.values()], channel, velocity };
+  return { existing, fresh };
 }
 
 export function planNudge(notes: Hit[], ids: Set<string>, deltaBeats: number, bounds: Bounds) {

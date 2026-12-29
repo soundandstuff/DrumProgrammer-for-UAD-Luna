@@ -518,6 +518,10 @@ export class LunaAdapter {
     return Math.floor(beats);
   }
 
+  barTick(bar: number) {
+    return this.session.musical.timeline.tickAt({ bar });
+  }
+
   barNumber(beats: number) {
     return this.session.musical.timeline.barBeat(Math.round(beats * beat)).bar;
   }
@@ -743,6 +747,10 @@ export class LunaAdapter {
         stopTick: start + Math.round(n.durationBeats * beat) };
     });
     const seeds = fresh.some(n => n.channel !== 0) ? absolute.slice(0, 1) : absolute;
+    const before = read(this.clips);
+    const known = new Set(before.map(row => this.ids[row.key]));
+    const additions = render(doc).filter(n => n.clipId !== draft.id && !known.has(n.id));
+    const touched = new Set<Luna.Clip>();
     const existing = new Set(lane.clips.items.map(c => c.id));
     const registry = this.store.value<string[]>(trackId, 'createdClips');
     const previous = registry.value;
@@ -774,7 +782,9 @@ export class LunaAdapter {
         n.clipId = clip.id;
         n.baseStartBeats = (absolute[i].startTick - start) / beat;
       });
-      const expected = render(doc).filter(n => n.clipId === clip.id);
+      const all = render(doc);
+      const targets = new Map(all.map(n => [n.id, n]));
+      const expected = all.filter(n => n.clipId === clip.id);
       const target = new Map(expected.map(n => [shape(n), n]));
       const matches = (rows: Row[]) => rows.length === expected.length &&
         new Set(rows.map(shape)).size === expected.length &&
@@ -794,6 +804,12 @@ export class LunaAdapter {
       const replace = !matches(rows);
       if (!replace) for (const row of rows) ids[row.key] = target.get(shape(row))!.id;
       await this.session.transaction('Drum Programmer: New Drum Clip', async () => {
+        for (const other of current) {
+          const add = additions.filter(n => n.clipId === other.id);
+          if (!add.length) continue;
+          touched.add(other);
+          await other.addNotes(add.map(addition));
+        }
         if (replace) {
           if (rows.length) await clip.midi.deleteNotes(rows.map(r => r.note));
           await clip.addNotes(expected.map(addition));
@@ -805,18 +821,24 @@ export class LunaAdapter {
       });
       const deadline = performance.now() + (this.options?.settleTimeoutMs ?? 2000);
       for (;;) {
-        await clip.midi.refresh();
+        await Promise.all([clip, ...touched].map(c => c.midi.refresh()));
         await this.session.client.settled();
         if (parseSaved(this.store.value(trackId, 'state').value)?.revision !== revision ||
             !registry.value?.includes(clip.id)) throw new Error('Document was not saved');
         if (clip.start.value !== startTick || clip.stop.value !== stopTick)
           throw new Error('Clip bounds changed during creation');
         const actual = read([clip]);
-        if (matches(actual)) {
+        const live = read(current);
+        const bound = isApplied(live, ids, all, targets);
+        if (matches(actual) && bound) {
           this.checkDraft(draft, clip);
-          if (JSON.stringify(read(this.clips.filter(c => c !== clip))) !== this.snapshot)
+          if (JSON.stringify(live.filter(r => known.has(bound[r.key]))) !== this.snapshot)
             throw new Error('Track changed during creation');
-          for (const row of actual) this.ids[row.key] = target.get(shape(row))!.id;
+          for (const c of [clip, ...touched]) {
+            const muted = live.filter(r => r.clipId === c.id && targets.get(bound[r.key])!.muted && !r.muted);
+            if (muted.length) await c.midi.setMuted(muted.map(r => r.note), true);
+          }
+          this.ids = bound;
           break;
         }
         if (performance.now() >= deadline) throw new Error('New clip notes did not match the stroke');
@@ -829,6 +851,7 @@ export class LunaAdapter {
         if (created) await created.delete();
       } finally {
         this.clips = this.clips.filter(c => c !== created);
+        if (touched.size) await this.restore(touched, before, trackId, prior, { ...this.ids }, additions);
         await this.refreshState(trackId);
         if (parseSaved(this.store.value(trackId, 'state').value)?.revision === revision) {
           if (prior) await this.store.set(trackId, 'state', JSON.stringify(prior));

@@ -1,5 +1,5 @@
 import {
-  draftBounds, editable, editTransforms, planInsert, planNudge, type Bounds, type ClipDraft, type NoteEdit,
+  position, editable, editTransforms, planInsert, planNudge, type Bounds, type ClipDraft, type NoteEdit,
 } from '../domain/noteEditing';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { applyRemapDecisions, canonicalizeNotes, type RawNote } from '../domain/remapper';
@@ -161,38 +161,65 @@ export class TrackEngine {
     }
   }
 
+  private row(pitch: number) {
+    return this.doc.map.entries.find(e => e.midi === pitch)?.articulationId ?? null;
+  }
+
+  private preserveRows(notes: Document['notes']) {
+    if (!this.doc.targetMapId) return;
+    const plan = applyRemapDecisions(notes, this.doc.map, this.doc.decisions);
+    const pitches = new Map(plan.assignments.map(a => [a.noteId, a.midi]));
+    for (const note of notes) {
+      if (note.articulationId === null || pitches.get(note.id) !== note.originalMidi)
+        note.exactPitch = note.originalMidi;
+    }
+  }
+
   async applyNoteEdit(label: string, edit: NoteEdit, bounds: Bounds) {
     if (this.pending) throw new Error('Finish the map switch first');
+    if (this.busy) throw new Error('Edit in progress');
     const rendered = this.getRenderedNotes();
-    if (edit.kind === 'insert') {
-      const { added, existing, channel, velocity } = planInsert(edit, rendered,
-        edit.draft ? draftBounds(edit.draft) : bounds);
-      if (edit.draft && !added.length) throw new Error('Draw a hit inside the draft');
-      const articulationId = this.doc.map.entries.find(e => e.midi === edit.pitch)?.articulationId ?? null;
-      const fresh: Document['notes'] = added.map(hit => ({
-        ...hit, id: crypto.randomUUID(), originalMidi: edit.pitch, articulationId, channel,
-        baseVelocity: velocity, manualTiming: true, manualVelocity: true, userMuted: false,
+    if (edit.kind === 'insert' || edit.kind === 'paste') {
+      const { fresh, existing } = planInsert(edit, rendered, bounds);
+      if (edit.draft && !fresh.length) throw new Error('Draw a hit inside the draft');
+      const added = fresh.map(hit => ({
+        ...hit, id: crypto.randomUUID(), manualTiming: true, manualVelocity: true,
+        articulationId: edit.kind === 'insert' ? this.row(edit.pitch) : hit.articulationId ?? null,
       }));
-      if (fresh.length) {
-        if (this.doc.targetMapId) {
-          // A stroke shares one row and channel, so every hit has the same remap decision.
-          const [output] = render({ ...this.doc, notes: [fresh[0]], transforms: [] });
-          if (output.pitch !== edit.pitch || output.muted || articulationId === null) {
-            for (const note of fresh) note.exactPitch = edit.pitch;
-          }
-        }
+      if (added.length) {
+        this.preserveRows(added);
         await this.edit(label, {
-          notes: [...this.doc.notes, ...fresh], transforms: editTransforms(this.doc),
+          notes: [...this.doc.notes, ...added], transforms: editTransforms(this.doc),
           ...(!this.doc.notes.length && { sourceMapConfirmed: true }),
         }, false, edit.draft);
       }
-      return { selected: [...existing, ...fresh.map(n => n.id)], skipped: 0 };
+      const selected = added.map(n => n.id);
+      if (edit.kind === 'paste') return { selected, skipped: edit.hits.length - selected.length };
+      return { selected: [...existing, ...selected], skipped: 0 };
     }
 
-    const requested = new Set(edit.noteIds);
+    const requested = new Set(edit.kind === 'articulation' ? edit.pitches.keys() : edit.noteIds);
     const ids = new Set(rendered.filter(n => requested.has(n.id) && editable(n, bounds)).map(n => n.id));
     const skipped = requested.size - ids.size;
-    if (ids.size && edit.kind === 'delete') {
+    if (ids.size && edit.kind === 'articulation') {
+      const occupied = new Set(rendered.filter(n => !ids.has(n.id))
+        .map(n => position(n.clipId, n.pitch, n.tick)));
+      const changed: Document['notes'] = [];
+      const notes = this.doc.notes.map((n, i) => {
+        if (!ids.has(n.id)) return n;
+        const pitch = edit.pitches.get(n.id)!;
+        if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127) throw new Error('Invalid articulation pitch');
+        const key = position(n.clipId, pitch, rendered[i].tick);
+        if (occupied.has(key)) throw new Error('Articulation change would overlap another hit');
+        occupied.add(key);
+        const next = { ...n, originalMidi: pitch, articulationId: this.row(pitch) };
+        delete next.exactPitch;
+        changed.push(next);
+        return next;
+      });
+      this.preserveRows(changed);
+      await this.edit(label, { notes });
+    } else if (ids.size && edit.kind === 'delete') {
       await this.edit(label, {
         notes: this.doc.notes.filter(n => !ids.has(n.id)), transforms: editTransforms(this.doc, ids),
       });

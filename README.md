@@ -137,6 +137,28 @@ disappears.
   tempo map, even with Snap off. A group uses the position of its earliest hit
   and stops together at clip boundaries.
 
+## Hit clipboard and articulation
+
+- **Cmd/Ctrl+C** copies the selected hits with their audible timing and velocity.
+  **Cmd/Ctrl+X** cuts them. The panel and floating window share a private
+  clipboard. Your system clipboard stays unchanged.
+- **Cmd/Ctrl+V** pastes at the playhead. Snap aligns the first hit and keeps
+  the spacing intact. Right-click the grid for **Paste at Next Beat** or
+  **Paste at Next Bar**. Bar placement preserves offsets within each bar.
+- **Cmd/Ctrl+D** duplicates and selects the copies. The distance is the
+  selection span plus one grid step, rounded up to a whole beat. Repeat to
+  extend the pattern or choose **Duplicate to Next Bar** from the menu.
+- **Option/Alt+Up/Down** shifts the selection one visible row. **Option/Alt-drag**
+  previews a row change until release. **Escape** cancels. Right-click and
+  choose **Change Articulation…** to search all rows, including unused ones.
+  An overlap cancels the whole change.
+
+Right-click the grid for all clipboard actions and **Delete**. Paste skips
+overlaps and reports the count. Hits can span clips and one free gap wide
+enough for whole bars, or use an existing draft. On another track, resolve
+any unmatched articulations before pasting. These choices apply only to
+the new hits.
+
 ## Switching drum maps
 
 Open **Drum Map** in the toolbar and hover over or click a library to see

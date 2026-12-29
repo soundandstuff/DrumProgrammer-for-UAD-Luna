@@ -6,6 +6,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Hit Clipboard** shares copied and cut hits between Drum Programmer windows.
+  Paste at the playhead, next beat or next bar, or duplicate the selection.
+- **Articulation Switch** moves hits with Option/Alt-drag or Option/Alt+Up/Down.
+  The grid context menu includes a searchable articulation list and hit actions.
+
 - **New Drum Clip** opens a draft for a bar range, active loop or time selection.
   The first hit or painted sequence creates the clip in LUNA.
 - **Draw Hits** with a double-click in Select or paint a sequence in Draw.
