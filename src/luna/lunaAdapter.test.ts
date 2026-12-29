@@ -734,6 +734,7 @@ it('creates a two-bar draft on an empty track and keeps late painted hits at abs
   await clip.delete();
   await vi.waitFor(() => expect(adapter.clipBounds.size).toBe(0));
   const draft = adapter.draftRange(2, 1);
+  expect(draft.playlistId).toBe(adapter.playlistId);
   const lane = session.playlistFor(track)!;
   expect(lane.clips.items).toHaveLength(0);
   const result = await engine.applyNoteEdit('Draw', { ...stroke, draft, beats: [5, 5.25, 8] }, adapter.clipBounds);

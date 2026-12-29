@@ -188,6 +188,7 @@ export class LunaAdapter {
   }
   get sourceHint() { return detectBuiltInMapForPlugin(this.plugin ?? '')?.id; }
   get trackName() { return this.track?.name.value; }
+  get playlistId() { return this.trackId ? this.track?.playlistUid.value : undefined; }
   get clipBounds() {
     const active = this.track && this.session.playlistFor(this.track);
     const playing = new Set(active?.clips.items);

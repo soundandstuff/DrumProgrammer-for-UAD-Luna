@@ -707,6 +707,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       main.scrollTo(0, 0);
       status.textContent = '';
     }
+    if (draft?.playlistId !== adapter.playlistId) draft = undefined;
     trackId = adapter.trackId;
     const map = adapter.engine.activeMap;
     track.textContent = trackId ? adapter.trackName ?? '' : 'No focused track';
