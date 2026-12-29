@@ -36,7 +36,7 @@ function setup(selectedIds = ['a']) {
       return;
     }
     moveLongPress(state, 10, clientY);
-    selectOnClick(selected, anchor.id, shift, state.delta);
+    selectOnClick(selected, anchor.id, shift, !!state.delta);
     endLongPress(state);
   }
 
@@ -110,4 +110,16 @@ it('keeps a multi-note selection and shifts every selected note together', () =>
   g.release(40);
   expect(g.state.saves).toEqual([[{ id: 'a', velocity: 74 }, { id: 'b', velocity: 110 }]]);
   expect([...g.selected]).toEqual(['a', 'b']);
+});
+
+it('keeps a selected group during Shift-drag and toggles only on a click', () => {
+  const selected = new Set(['a', 'b']);
+  const toggle = selectOnPointerDown(selected, 'a', true);
+  expect([...selected]).toEqual(['a', 'b']);
+  selectOnClick(selected, 'a', true, true, toggle);
+  expect([...selected]).toEqual(['a', 'b']);
+  selectOnClick(selected, 'a', true, false, selectOnPointerDown(selected, 'a', true));
+  expect([...selected]).toEqual(['b']);
+  selectOnClick(selected, 'a', true, false, selectOnPointerDown(selected, 'a', true));
+  expect([...selected]).toEqual(['b', 'a']);
 });

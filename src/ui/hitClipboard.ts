@@ -45,6 +45,18 @@ export function captureHits(adapter: LunaAdapter, selected: Set<string>, save: b
   return { hits, first, noteIds: source.map(n => n.id) };
 }
 
+export function prepareDragCopy(adapter: LunaAdapter, selected: Set<string>, pitches: Map<string, number>,
+                                delta: number, draft?: ClipDraft) {
+  const { hits, first, noteIds } = captureHits(adapter, selected, false);
+  const articulations = new Map(adapter.engine.activeMap.entries.map(row => [row.midi, row.articulationId]));
+  for (const [i, hit] of hits.entries()) {
+    hit.pitch = pitches.get(noteIds[i])!;
+    hit.articulationId = articulations.get(hit.pitch) ?? null;
+  }
+  const target = first + Math.round(delta * beat);
+  return preparePaste(adapter, 'Paste', hits, first, 0, { target, draft }).resolve([]);
+}
+
 export function isPaste(action: string): action is PasteAction {
   return action === 'Paste' || action === 'Paste at Next Beat' || action === 'Paste at Next Bar';
 }

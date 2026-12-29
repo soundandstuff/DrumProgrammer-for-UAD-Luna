@@ -9,7 +9,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Hit Clipboard** shares copied and cut hits between Drum Programmer windows.
   Paste at the playhead, next beat or next bar, or duplicate the selection.
   Pasted and duplicated hits keep their original length.
-- **Articulation Switch** moves hits with Option/Alt-drag or Option/Alt+Up/Down.
+- Drag hits freely in time and across rows in one edit. Hold **Shift** to
+  lock the drag to its dominant direction.
+- **Option/Alt-drag** copies hits in either tool. Enable **Lock drag copies
+  to their lane** in Settings to keep copies on their original rows.
+- **Articulation Switch** moves hits with a plain drag or Option/Alt+Up/Down.
   The grid context menu includes a searchable articulation list and hit actions.
 
 - **New Drum Clip** opens a draft for a bar range, active loop or time selection.
@@ -17,6 +21,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Draw Hits** with a double-click in Select or paint a sequence in Draw.
 - **Delete Hits** with Backspace, Delete or a click in Draw.
 - **Precision Nudge** moves selected hits by one grid step or 10 ms.
+
+### Changed
+
+- **Option/Alt-click** selects hits and no longer deletes them. Use a plain
+  drag to change articulation. **Option/Alt-drag** leaves the originals in place.
 
 ### Fixed
 

@@ -70,6 +70,18 @@ export function marquee(a: Point, b: Point) {
   };
 }
 
+export type DragAxis = 'horizontal' | 'vertical';
+
+export function dragAxis(dx: number, dy: number, shift: boolean, latched?: DragAxis): DragAxis | undefined {
+  if (!shift) return;
+  if (latched || Math.hypot(dx, dy) < 4) return latched;
+  return Math.abs(dx) >= Math.abs(dy) ? 'horizontal' : 'vertical';
+}
+
+export function dragRowOffset(group: readonly { row: number }[], rowCount: number, offset: number, last: number) {
+  return group.every(hit => hit.row + offset >= 0 && hit.row + offset < rowCount) ? offset : last;
+}
+
 // Snap only the grabbed hit in session time. Clip boundaries constrain the whole group.
 // Hidden notes before a clip start never force a move, matching TrackEngine.moveNotes.
 export function dragDelta(anchor: number, delta: number, earliestStart: number, lines: number[] = []) {

@@ -96,10 +96,24 @@ whole map. Clear **Hide Unmapped** to add pitches outside the map (C3 = 60).
 Clear both to show all 128 pitches.
 
 Click a hit, Shift-click to toggle others, or drag on empty space to select a
-rectangle. Drag a selected hit horizontally to move the group. **Snap** aligns
-the grabbed hit to the chosen division and modifier. Turn it off for free moves.
-The group stops when any hit reaches its clip start. Wait for LUNA to finish
-each move before dragging again. Use LUNA undo to revert.
+rectangle. In **Select**, drag a hit or a selected group horizontally to
+change timing, vertically to change articulation, or diagonally to do both
+in one edit. **Snap** aligns the grabbed hit to the chosen division and
+modifier. Turn it off for free timing. The group stops when any hit reaches
+its clip start or the edge of the visible rows.
+
+Hold **Shift** before or during a drag to lock the stronger direction.
+Release Shift to move freely again. **Escape** cancels the preview.
+Wait for LUNA to finish each move before dragging again. Use LUNA undo
+to revert.
+
+**Option/Alt-drag** a hit in either tool to copy it or the selected group.
+The originals stay in place. Release to select the new hits. Copies use
+the same Snap and Shift controls and leave the clipboard unchanged.
+Overlaps are skipped and reported. As with paste, you can drop copies
+into a free gap to create a clip. To keep each copy on its original row,
+enable **Lock drag copies to their lane** in **⚙ Settings**. This setting
+starts off and is saved locally.
 
 ## New Drum Clip
 
@@ -130,7 +144,7 @@ disappears.
   **Cmd/Ctrl** for free placement.
 - Set **Vel** in the toolbar from 1 to 127 (default 100). Drag vertically
   when drawing a single hit to adjust its velocity.
-- Click a hit in **Draw** or **Option/Alt-click** in either tool to erase it.
+- Click a hit in **Draw** to erase it. **Option/Alt-click** selects a hit in either tool.
   **Backspace** or **Delete** removes the selected hits and keeps the clip.
 - **Left/Right** moves the selection by one grid step, including triplet or
   dotted timing. **Option/Alt+Left/Right** moves it by 10 ms according to the
@@ -154,8 +168,7 @@ disappears.
   forward from the selection, preserving each hit’s position within its bar.
 - **Option/Alt+Up/Down** previews one visible row per press and stops when
   any selected hit reaches the edge. Rapid presses save as one edit after a
-  short pause. **Option/Alt-drag** previews a row change until release.
-  **Escape** cancels either preview. Right-click and
+  short pause. **Escape** cancels the preview. Right-click and
   choose **Change Articulation…** to search all rows, including unused ones.
   An overlap cancels the whole change.
 
