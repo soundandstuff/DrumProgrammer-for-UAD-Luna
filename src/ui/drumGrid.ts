@@ -766,18 +766,30 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     } catch (error) { report(error); }
   }
 
+  // Resolve a click against the preview the user saw before rows can change.
+  function previewHitAt(origin: Point) {
+    const preview = rowStep?.offset ?? committingOffset;
+    return hits.find(hit => {
+      const row = hit.row + (selected.has(hit.id) ? preview : 0);
+      return row === yRow(origin.y) && hitDiamond(origin, { x: x(hit.beat), y: rowY(row) });
+    });
+  }
+
   canvas.addEventListener('contextmenu', openMenu, options);
   function openMenu(event: MouseEvent) {
     event.preventDefault();
     const origin = point(event);
-    if (afterRowStep(() => {
-      if (!document.querySelector('dialog[open]')) showMenuAt(event, origin);
-    })) return;
+    if (!runningQueued && (rowStep || stepQueue)) {
+      const clicked = previewHitAt(origin);
+      if (afterRowStep(() => {
+        if (document.querySelector('dialog[open]')) return;
+        showMenuAt(event, origin, clicked && hits.find(hit => hit.id === clicked.id));
+      })) return;
+    }
     if (blocking() || engine.pendingPlan) return;
-    showMenuAt(event, origin);
+    showMenuAt(event, origin, hits.find(h => hitDiamond(origin, center(h))));
   }
-  function showMenuAt(event: MouseEvent, origin: Point) {
-    const anchor = hits.find(h => hitDiamond(origin, center(h)));
+  function showMenuAt(event: MouseEvent, origin: Point, anchor: Hit | undefined) {
     if (anchor && !selected.has(anchor.id)) {
       selectOnPointerDown(selected, anchor.id, false);
       updateBar();
@@ -1082,12 +1094,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       const origin = point(event);
       const { shiftKey, altKey, metaKey, ctrlKey } = event;
       const erase = drawing;
-      // Resolve the click against the preview the user saw before rows can change.
-      const preview = rowStep?.offset ?? committingOffset;
-      const clicked = hits.find(hit => {
-        const row = hit.row + (selected.has(hit.id) ? preview : 0);
-        return row === yRow(origin.y) && hitDiamond(origin, { x: x(hit.beat), y: rowY(row) });
-      });
+      const clicked = previewHitAt(origin);
       const clickedPitch = rows[yRow(origin.y)]?.pitch;
       if (afterRowStep(() => {
         const anchor = clicked && hits.find(hit => hit.id === clicked.id);
