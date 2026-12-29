@@ -30,6 +30,7 @@ function setup() {
   function element() {
     return Object.assign(new EventTarget(), {
       style: { setProperty: vi.fn() }, classList: { add: vi.fn() },
+      removeAttribute: vi.fn(),
       focus: vi.fn(), hasPointerCapture: () => false,
       getBoundingClientRect: () => ({ left: 0, width: 60 }),
       setAttribute(this: EventTarget, name: string, value: string) {

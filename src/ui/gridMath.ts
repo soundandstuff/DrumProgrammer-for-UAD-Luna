@@ -76,3 +76,14 @@ export function dragDelta(anchor: number, delta: number, earliestStart: number, 
   const target = anchor + delta;
   return Math.max(-Math.max(0, earliestStart), nearestLine(target, lines) - anchor);
 }
+
+export function rowPitches(hits: readonly { id: string; row: number }[], rows: readonly { pitch: number }[],
+                           offset: number, pitch?: number) {
+  const pitches = new Map<string, number>();
+  for (const hit of hits) {
+    const target = pitch ?? rows[hit.row + offset]?.pitch;
+    if (target == null) return;
+    pitches.set(hit.id, target);
+  }
+  return pitches;
+}

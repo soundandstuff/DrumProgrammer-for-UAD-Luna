@@ -142,14 +142,20 @@ disappears.
 - **Cmd/Ctrl+C** copies the selected hits with their audible timing and velocity.
   **Cmd/Ctrl+X** cuts them. The panel and floating window share a private
   clipboard. Your system clipboard stays unchanged.
-- **Cmd/Ctrl+V** pastes at the playhead. Snap aligns the first hit and keeps
-  the spacing intact. Right-click the grid for **Paste at Next Beat** or
-  **Paste at Next Bar**. Bar placement preserves offsets within each bar.
+- **Cmd/Ctrl+V** and **Paste at Playhead** use the playhead position. With
+  Snap on, the first hit aligns to the grid.
+- Right-click a hit or an empty spot on the grid. **Paste at Next Beat** uses
+  the next musical beat after that position. **Paste at Next Bar** starts on
+  beat 1 of the following bar. Each paste command shows its destination as
+  `bar|beat` and preserves the spacing between hits.
 - **Cmd/Ctrl+D** duplicates and selects the copies. The distance is the
   selection span plus one grid step, rounded up to a whole beat. Repeat to
-  extend the pattern or choose **Duplicate to Next Bar** from the menu.
-- **Option/Alt+Up/Down** shifts the selection one visible row. **Option/Alt-drag**
-  previews a row change until release. **Escape** cancels. Right-click and
+  extend the pattern. **Duplicate to Next Bar** moves the copies one bar
+  forward from the selection, preserving each hit’s position within its bar.
+- **Option/Alt+Up/Down** previews one visible row per press and stops when
+  any selected hit reaches the edge. Rapid presses save as one edit after a
+  short pause. **Option/Alt-drag** previews a row change until release.
+  **Escape** cancels either preview. Right-click and
   choose **Change Articulation…** to search all rows, including unused ones.
   An overlap cancels the whole change.
 

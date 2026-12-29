@@ -1,4 +1,4 @@
-import { captureHits, preparePaste, readClipboard } from '../ui/hitClipboard';
+import { captureHits, pasteTargetTick, preparePaste, readClipboard } from '../ui/hitClipboard';
 import { Luna } from '@uaudio/luna-builder-sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
@@ -388,6 +388,33 @@ it('keeps an incomplete hit at its MIDI pitch and tick across remapping and quan
   await engine.requestMapSwitch(map);
   await engine.setQuantize({ gridBeats: 1.5, strength: 1, swing: 0 });
   expect(engine.getRenderedNotes()[1]).toMatchObject({ tick: hit.startTick, pitch: hit.pitch });
+});
+
+it('ignores temporary selection pushes while writing and resumes after the edit', async () => {
+  const { adapter, session, engine, mock, client, track } = await setup([36]);
+  const refresh = vi.fn();
+  onTestFinished(adapter.subscribeView(refresh, vi.fn()));
+  const transaction = session.transaction.bind(session);
+  vi.spyOn(session, 'transaction').mockImplementationOnce(async (name, run) => {
+    const path = session.context.path;
+    mock.setValue(path, 'selection_start', 10);
+    mock.setValue(path, 'selection_stop', 20);
+    mock.setValue(path, 'selection_tracks', [track.id]);
+    mock.setValue(path, 'selection_playlists', [session.playlistFor(track)!.id]);
+    await mock.settled();
+    await client.settled();
+    expect(session.context.selectionStart.value).toBe(10);
+    expect(refresh).not.toHaveBeenCalled();
+    return transaction(name, run);
+  });
+  const pitches = new Map([[engine.document.notes[0].id, 38]]);
+  await engine.applyNoteEdit('Change articulation', { kind: 'articulation', pitches }, adapter.clipBounds);
+  expect(refresh).toHaveBeenCalled();
+  refresh.mockClear();
+  mock.setValue(session.context.path, 'selection_start', 15);
+  await mock.settled();
+  await client.settled();
+  expect(refresh).toHaveBeenCalled();
 });
 
 it('matches timeline clips by playlist first, then track, excluding the stop boundary', async () => {
@@ -829,6 +856,37 @@ it('cuts only after saving audible hits and pastes at the playhead without distu
   expect(midi.notes.items).toHaveLength(4);
 });
 
+it('uses the next musical grid tick strictly after the clicked beat, even on a boundary', async () => {
+  const { adapter, session, engine } = await setup([36]);
+  const beat = Luna.TICKS_PER_BEAT;
+  vi.spyOn(adapter, 'playheadBeats', 'get').mockReturnValue(0.2);
+  const grid = vi.spyOn(session.musical.timeline, 'gridTicks').mockReturnValue([beat, 1.5 * beat]);
+  const { hits } = captureHits(adapter, new Set([engine.document.notes[0].id]), false);
+  const target = pasteTargetTick(adapter, 'Paste at Next Beat', 1 - 0.1 / beat);
+  expect(grid).toHaveBeenCalledWith(beat, 3 * beat, 'beat', 'normal');
+  const edit = preparePaste(adapter, 'Paste at Next Beat', hits, 0, 0.25, { target }).resolve([]);
+  expect(edit.hits[0].absoluteTick).toBe(1.5 * beat);
+  grid.mockReturnValue([]);
+  expect(adapter.nextBeatTick(1 - 1e-7)).toBe(2 * beat);
+  grid.mockImplementation(() => { throw new Error('Loading'); });
+  expect(adapter.nextBeatTick(2.25)).toBe(3 * beat);
+});
+
+it('pastes on the clicked next downbeat but duplicates at the original in-bar offsets', async () => {
+  const { adapter, engine } = await setup([36, 38]);
+  const beat = Luna.TICKS_PER_BEAT;
+  const { hits, first } = captureHits(adapter, new Set(engine.document.notes.map(n => n.id)), false);
+  vi.spyOn(adapter, 'playheadBeats', 'get').mockReturnValue(0.7);
+  const target = pasteTargetTick(adapter, 'Paste at Next Bar', 5.5);
+  expect(adapter.formatBarBeat(target)).toBe('3|1');
+  const paste = preparePaste(adapter, 'Paste at Next Bar', hits, 0, 0.25, { target }).resolve([]);
+  expect(paste.hits.map(h => h.absoluteTick)).toEqual([8 * beat, 9 * beat]);
+  const duplicate = preparePaste(adapter, 'Duplicate to Next Bar', hits, first, 0.25).resolve([]);
+  expect(duplicate.hits.map(h => h.absoluteTick)).toEqual([first + 4 * beat, first + 5 * beat]);
+  const snap = { step: 0.5, lines: () => [0.5, 1] };
+  expect(pasteTargetTick(adapter, 'Paste', 5.5, snap)).toBe(0.5 * beat);
+});
+
 it('duplicates by whole beats from the latest selection across a clip boundary', async () => {
   const { adapter, engine } = await setup([36, 38]);
   let ids = engine.document.notes.map(n => n.id);
@@ -874,5 +932,5 @@ it('applies an unmatched paste choice only to the new hit in the next bar', asyn
   expect(engine.document.decisions).toEqual(before.decisions);
   expect(engine.document.notes).toMatchObject([...before.notes, { exactPitch: 36, userMuted: true }]);
   const clip = session.playlistFor(track)!.clips.items.find(c => c.id !== before.notes[0].clipId)!;
-  expect(clip.midi.notes.items[0]).toMatchObject({ startTick: 0.3 * Luna.TICKS_PER_BEAT, muted: true });
+  expect(clip.midi.notes.items[0]).toMatchObject({ startTick: 0, muted: true });
 });

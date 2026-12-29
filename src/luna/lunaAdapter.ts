@@ -518,6 +518,27 @@ export class LunaAdapter {
     return Math.floor(beats);
   }
 
+  nextBeatTick(beats: number): number {
+    const tick = Math.round(beats * beat);
+    try {
+      const lines = this.session.musical.timeline.gridTicks(tick, tick + 2 * beat, 'beat', 'normal');
+      const next = lines.find(line => line > tick);
+      if (next !== undefined) return next;
+    } catch {
+      // The session timeline may still be loading.
+    }
+    return (Math.floor(beats + 1e-6) + 1) * beat;
+  }
+
+  formatBarBeat(tick: number): string {
+    try {
+      const position = this.session.musical.timeline.barBeat(tick);
+      return `${position.bar}|${position.beat}`;
+    } catch {
+      return '–|–';
+    }
+  }
+
   barTick(bar: number) {
     return this.session.musical.timeline.tickAt({ bar });
   }
@@ -591,10 +612,11 @@ export class LunaAdapter {
 
   subscribeView(refresh: () => void, report: (error: unknown) => void) {
     const { context } = this.session;
+    const selectionChanged = () => { if (!this.writing) refresh(); };
     const stops = [this.session.musical.timeline.onChange(refresh), this.engine.subscribe(refresh),
       this.session.focusedTrack.onChange(refresh),
-      context.selectionStart.onChange(refresh), context.selectionStop.onChange(refresh),
-      context.selectionPlaylists.onChange(refresh), context.selectionTracks.onChange(refresh)];
+      context.selectionStart.onChange(selectionChanged), context.selectionStop.onChange(selectionChanged),
+      context.selectionPlaylists.onChange(selectionChanged), context.selectionTracks.onChange(selectionChanged)];
     this.report = report;
     this.refreshView = refresh;
     return () => {

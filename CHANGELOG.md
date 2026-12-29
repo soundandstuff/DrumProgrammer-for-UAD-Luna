@@ -20,6 +20,21 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Commands and selection clicks made immediately after an Option/Alt+Up/Down
+  articulation step run after that step is saved. Switching tools or changing
+  row filters also saves the pending articulation step.
+- Double-clicking Humanize Vel at the beginning of a save resets it afterwards.
+- Paste commands show their target bar and beat. Next Beat and Next Bar use
+  the right-click position. Next Bar starts on the downbeat and keeps the
+  group spacing. Duplicate to Next Bar retains each hit’s in-bar offset.
+- Rapid Option/Alt+Up/Down presses preview immediately and save as one edit.
+  Row changes stop silently at the visible edges. Quick edits avoid toolbar
+  dimming and ignore temporary selection changes during MIDI writes.
+- Status messages overlay the grid without moving it. Copy and import
+  confirmations clear automatically.
+- Cmd/Ctrl+C, X, V and D stay in the editor even during a save or with no
+  selection, preventing unintended timeline edits in LUNA.
+
 - Switching to an older edit variant clears hits from Drum Programmer clips
   absent from that version. Switching back restores them.
 - Deleting hits preserves the timing and humanize precedence of remaining hits
