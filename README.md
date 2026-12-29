@@ -18,7 +18,9 @@ Deleting the last one leaves the current MIDI in place.
 
 Variants are saved per track in the session, independently of LUNA playlists
 and track versions. They include transforms, maps, remap decisions and custom
-instrument names. Switching leaves newer clips untouched and skips deleted clips.
+instrument names. Switching skips deleted clips and leaves newer clips created
+directly in LUNA untouched. A Drum Programmer clip missing from a version
+stays in place but becomes empty. Switch back to restore that version’s hits.
 Notes without a note-off can only change velocity and mute state.
 
 ## Drum grid
@@ -98,6 +100,25 @@ rectangle. Drag a selected hit horizontally to move the group. **Snap** aligns
 the grabbed hit to the chosen division and modifier. Turn it off for free moves.
 The group stops when any hit reaches its clip start. Wait for LUNA to finish
 each move before dragging again. Use LUNA undo to revert.
+
+## New Drum Clip
+
+Choose **1, 2, 4 or 8 bars** starting at the playhead’s bar (default **2**),
+the active **Loop**, or the current LUNA time **Selection**. Click **New Drum
+Clip** in the toolbar or in the middle of an empty track. A dashed draft
+opens in **Draw**. For a one-bar draft, double-click a gap in **Select** or
+click it in **Draw**. If the range overlaps a clip on the active playlist,
+the status message names the conflicting clip.
+
+Click inside the draft or paint a row of hits to create the clip in LUNA.
+New hits use **Vel** (default 100) and the track’s most common MIDI channel,
+or channel 1 on an empty track. **Escape**, **Cancel** or changing tracks
+discards an uncommitted draft without writing to LUNA.
+
+Creating a clip takes multiple undo steps. LUNA creates the clip separately
+from the undoable save, which includes any note corrections. Trimming the
+clip to the draft range can add another step. Use **Undo** until the clip
+disappears.
 
 ## Draw, delete and nudge hits
 

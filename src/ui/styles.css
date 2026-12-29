@@ -128,6 +128,18 @@ main {
   overflow: auto;
 }
 
+#clip-tools { display: flex; gap: 4px; }
+#clip-tools button, #empty-clip { width: auto; cursor: pointer; }
+#clip-tools [hidden], #empty-clip[hidden] { display: none; }
+#empty-clip {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  height: 34px;
+  padding: 0 14px;
+  color: var(--luna-list-color-current);
+  border-color: currentColor;
+}
+
 #extent { position: absolute; height: 1px; }
 #labels { position: sticky; left: 0; width: var(--label-width); }
 

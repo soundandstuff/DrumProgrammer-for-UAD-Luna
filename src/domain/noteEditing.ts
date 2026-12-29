@@ -9,8 +9,24 @@ export type ClipBounds = {
   layer: number;
 };
 export type Bounds = ReadonlyMap<string, ClipBounds>;
+export type ClipDraft = {
+  id: string;
+  trackId: string;
+  playlistId: string;
+  startTick: number;
+  stopTick: number;
+};
+
+export function draftBounds(draft: ClipDraft): Bounds {
+  const { startTick, stopTick } = draft;
+  return new Map([[draft.id, {
+    id: draft.id, absoluteStart: startTick / beat, lengthBeats: (stopTick - startTick) / beat,
+    active: true, layer: 0,
+  }]]);
+}
+
 export type NoteEdit =
-  | { kind: 'insert'; beats: number[]; pitch: number; velocity: number; durationBeats: number }
+  | { kind: 'insert'; draft?: ClipDraft; beats: number[]; pitch: number; velocity: number; durationBeats: number }
   | { kind: 'delete'; noteIds: string[] }
   | { kind: 'nudge'; noteIds: string[]; deltaBeats: number };
 

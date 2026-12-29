@@ -726,3 +726,68 @@ it('calculates timed nudges through the tempo map at the selected position', asy
   expect(adapter.timedNudge(2, -1)).toBeCloseTo(-0.02, 8);
   expect(adapter.timedNudge(1.99, 1)).toBeCloseTo(0.015, 8);
 });
+
+const stroke = { kind: 'insert' as const, pitch: 36, velocity: 100, durationBeats: 0.25 };
+
+it('creates a two-bar draft on an empty track and keeps late painted hits at absolute positions', async () => {
+  const { adapter, session, track, engine, clip } = await setup();
+  await clip.delete();
+  await vi.waitFor(() => expect(adapter.clipBounds.size).toBe(0));
+  const draft = adapter.draftRange(2, 1);
+  const lane = session.playlistFor(track)!;
+  expect(lane.clips.items).toHaveLength(0);
+  const result = await engine.applyNoteEdit('Draw', { ...stroke, draft, beats: [5, 5.25, 8] }, adapter.clipBounds);
+  const created = lane.clips.items[0];
+  expect([created.start.value, created.stop.value]).toEqual([0, 8 * Luna.TICKS_PER_BEAT]);
+  expect(created.midi.notes.items.map(n => [n.startTick / Luna.TICKS_PER_BEAT, n.channel])).toEqual([[5, 0], [5.25, 0]]);
+  expect(engine.sourceMapConfirmed).toBe(true);
+  expect(engine.document.notes.map(n => n.id)).toEqual(result.selected);
+  expect(engine.document.notes[0]).toMatchObject({ clipId: created.id, manualTiming: true, manualVelocity: true });
+});
+
+it('respects neighbours and restores a channel 10 clip only in its own variant', async () => {
+  const { adapter, engine, clip, midi, session, track } = await setup([36], false, undefined, [38]);
+  const original = midi.notes.items.map(n => n.rowid);
+  const end = clip.stop.value! / Luna.TICKS_PER_BEAT;
+  expect(() => adapter.draftRange(1, end - 0.1)).toThrow(/overlap/i);
+  const variant = await adapter.createVariant();
+  const draft = adapter.draftRange(2, end);
+  await engine.applyNoteEdit('Draw', { ...stroke, draft, beats: [end, end + 1] }, adapter.clipBounds);
+  const created = session.playlistFor(track)!.clips.items.find(c => c.id !== clip.id)!;
+  expect(created.midi.notes.items.map(n => n.channel)).toEqual([9, 9]);
+  await adapter.switchVariant(adapter.variants[0].id);
+  expect(created.midi.notes.items).toHaveLength(0);
+  await adapter.switchVariant(variant!.id);
+  expect(created.midi.notes.items.map(n => n.channel)).toEqual([9, 9]);
+  expect(midi.notes.items.map(n => n.rowid)).toEqual(original);
+  expect(clip.stop.value).toBe(end * Luna.TICKS_PER_BEAT);
+});
+
+it('removes only the new clip when saving its document fails', async () => {
+  const { adapter, engine, session, track, clip } = await setup();
+  const before = engine.document;
+  const lane = session.playlistFor(track)!;
+  const draft = adapter.draftRange(2, 100);
+  const store = session.storage.context('drum-programmer');
+  const add = store.add.bind(store);
+  vi.spyOn(store, 'add').mockImplementationOnce(add).mockRejectedValueOnce(new Error('Save failed'));
+  await expect(engine.applyNoteEdit('Draw', { ...stroke, draft, beats: [101] }, adapter.clipBounds))
+    .rejects.toThrow(/Save failed/);
+  expect(lane.clips.items.map(c => c.id)).toEqual([clip.id]);
+  expect(store.value(track.id, 'state').value).toBeUndefined();
+  expect(engine.document).toEqual(before);
+});
+
+it('recovers the seed clip if createNotes rejects after writing', async () => {
+  const { adapter, engine, session, track, clip } = await setup();
+  const lane = session.playlistFor(track)!;
+  const create = lane.createNotes.bind(lane);
+  vi.spyOn(lane, 'createNotes').mockImplementationOnce(async notes => {
+    await create(notes);
+    throw new Error('Selection timeout');
+  });
+  const draft = adapter.draftRange(1, 100);
+  await expect(engine.applyNoteEdit('Draw', { ...stroke, draft, beats: [101] }, adapter.clipBounds))
+    .rejects.toThrow(/Selection timeout/);
+  expect(lane.clips.items.map(c => c.id)).toEqual([clip.id]);
+});

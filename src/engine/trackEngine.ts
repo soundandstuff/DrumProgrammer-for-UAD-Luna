@@ -1,4 +1,6 @@
-import { editable, editTransforms, planInsert, planNudge, type Bounds, type NoteEdit } from '../domain/noteEditing';
+import {
+  draftBounds, editable, editTransforms, planInsert, planNudge, type Bounds, type ClipDraft, type NoteEdit,
+} from '../domain/noteEditing';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { applyRemapDecisions, canonicalizeNotes, type RawNote } from '../domain/remapper';
 import { applyScopedTransforms, LUNA_TICKS_PER_BEAT, scopeMatcher, type RenderedNote } from '../domain/transform';
@@ -15,7 +17,7 @@ export interface Document extends TrackDocument {
 
 type Decisions = Document['decisions'];
 type Input = RawNote & { muted: boolean };
-type Commit = (label: string, doc: Document, notes: ClipNote[] | null) => Promise<Document | void>;
+type Commit = (label: string, doc: Document, notes: ClipNote[] | null, draft?: ClipDraft) => Promise<Document | void>;
 export type ClipNote = ReturnType<typeof render>[number];
 
 function normalizeScope(scope: TransformScope): TransformScope {
@@ -128,7 +130,7 @@ export class TrackEngine {
     }, true);
   }
 
-  private async edit(label: string, patch: Partial<Document>, displayOnly = false) {
+  private async edit(label: string, patch: Partial<Document>, displayOnly = false, draft?: ClipDraft) {
     if (this.busy) throw new Error('Edit in progress');
     const next = { ...this.doc, ...structuredClone(patch) };
     // A display-only edit must never reconcile or rewrite MIDI.
@@ -148,7 +150,9 @@ export class TrackEngine {
     this.busy = true;
     try {
       if (patch.map) this.notify();
-      const reconciled = await this.commit?.(label, next, rendered);
+      const reconciled = draft
+        ? await this.commit?.(label, next, rendered, draft)
+        : await this.commit?.(label, next, rendered);
       this.doc = reconciled ?? next;
       if (patch.map) this.pending = undefined;
     } finally {
@@ -161,7 +165,9 @@ export class TrackEngine {
     if (this.pending) throw new Error('Finish the map switch first');
     const rendered = this.getRenderedNotes();
     if (edit.kind === 'insert') {
-      const { added, existing, channel, velocity } = planInsert(edit, rendered, bounds);
+      const { added, existing, channel, velocity } = planInsert(edit, rendered,
+        edit.draft ? draftBounds(edit.draft) : bounds);
+      if (edit.draft && !added.length) throw new Error('Draw a hit inside the draft');
       const articulationId = this.doc.map.entries.find(e => e.midi === edit.pitch)?.articulationId ?? null;
       const fresh: Document['notes'] = added.map(hit => ({
         ...hit, id: crypto.randomUUID(), originalMidi: edit.pitch, articulationId, channel,
@@ -178,7 +184,7 @@ export class TrackEngine {
         await this.edit(label, {
           notes: [...this.doc.notes, ...fresh], transforms: editTransforms(this.doc),
           ...(!this.doc.notes.length && { sourceMapConfirmed: true }),
-        });
+        }, false, edit.draft);
       }
       return { selected: [...existing, ...fresh.map(n => n.id)], skipped: 0 };
     }
