@@ -2,6 +2,7 @@ import { VariantStore, summary, type VariantMeta, type EditVariant, type EditVar
 import { watchGuide, type GuideSegment } from './audioGuide';
 import { detectBuiltInMapForPlugin, getBuiltInMap } from '../domain/builtInMaps';
 import { LUNA_TICKS_PER_BEAT as beat } from '../domain/transform';
+import type { ClipDraft } from '../domain/noteEditing';
 import { TrackEngine, render, type Document } from '../engine/trackEngine';
 
 export type SessionMarker = { id: number; name: string; beat: number; color?: string };
@@ -125,8 +126,32 @@ function addition(n: Row | Target) {
     velocity: n.velocity, lengthTicks: Math.max(1, Math.round(n.durationBeats * beat)) };
 }
 
+// createNotes posts before it reads the new selection and may reject
+// during read-back. Only claim a new clip containing exactly our seeds.
+async function findSeeds(lane: Luna.Playlist, existing: Set<string>, seeds: readonly Luna.NewNote[]) {
+  await lane.clips.reload();
+  const candidates = midiClips([lane]).filter(c => !existing.has(c.id) &&
+    c.start.value != null && c.start.value <= seeds[0].startTick &&
+    c.stop.value != null && c.stop.value > seeds[0].startTick);
+  if (candidates.length !== 1) return;
+  const [candidate] = candidates;
+  await candidate.midi.ready();
+  await candidate.midi.refresh();
+  await lane.client.settled();
+  const rows = candidate.midi.notes.items;
+  if (rows.length !== seeds.length) return;
+  const starts = new Map(seeds.map(n => [n.startTick, n]));
+  const start = candidate.start.value!;
+  if (rows.every(n => {
+    const seed = starts.get(start + n.startTick);
+    return seed && n.pitch === seed.pitch && n.velocity === seed.velocity && n.channel === 0 &&
+      n.stopTick === seed.stopTick - start;
+  })) return candidate;
+}
+
 export class LunaAdapter {
-  readonly engine = new TrackEngine((...args) => this.commit(...args));
+  readonly engine = new TrackEngine((label, doc, notes, draft) =>
+    this.commit(label, doc, notes, undefined, draft));
   private store: Luna.StorageContext;
   private variantStore: VariantStore;
   private variantWork: Promise<unknown> = Promise.resolve();
@@ -157,8 +182,13 @@ export class LunaAdapter {
   }
 
   get trackId() { return this.track === this.session.focusedTrack.value ? this.track?.id : undefined; }
+  get midiCapable() {
+    const type = this.track?.trackType.value;
+    return type === 'instrument' || type === 'midi_matrix';
+  }
   get sourceHint() { return detectBuiltInMapForPlugin(this.plugin ?? '')?.id; }
   get trackName() { return this.track?.name.value; }
+  get playlistId() { return this.trackId ? this.track?.playlistUid.value : undefined; }
   get clipBounds() {
     const active = this.track && this.session.playlistFor(this.track);
     const playing = new Set(active?.clips.items);
@@ -361,14 +391,15 @@ export class LunaAdapter {
   }
 
   private async applyVariant({ id, doc, clips }: EditVariant) {
+    const created = new Set(this.store.value<string[]>(doc.trackId, 'createdClips').value);
     const notes: Target[] = [];
     for (const clip of this.clips) {
       const clipId = clip.id;
-      const saved = clips[clipId];
+      const saved = clips[clipId] ?? (created.has(clipId) ? [] : undefined);
       const wanted = new Map(saved?.map(n => [n.id, n]));
       for (const row of read([clip])) {
         const id = this.ids[row.key], target = wanted.get(id);
-        // Preserve new clips and incomplete notes. Only edit velocity and mute on a missing note-off.
+        // Preserve new LUNA clips and incomplete notes. Only edit velocity and mute on a missing note-off.
         if (!saved || !row.durationBeats || (target && !target.durationBeats)) {
           notes.push({ ...row, id, velocity: target?.velocity ?? row.velocity, muted: target?.muted ?? row.muted });
           wanted.delete(id);
@@ -491,6 +522,50 @@ export class LunaAdapter {
     return this.session.musical.timeline.barBeat(Math.round(beats * beat)).bar;
   }
 
+  draftRange(range: number | 'loop' | 'selection', at = this.playheadBeats): ClipDraft {
+    const trackId = this.trackId, playlistId = this.track?.playlistUid.value;
+    if (!trackId || !playlistId) throw new Error('Focus a MIDI track with an active playlist');
+    let startTick: number, stopTick: number;
+    if (range === 'loop') {
+      const { looping, loopStart, loopStop } = this.session.transport;
+      if (!looping.value) throw new Error('Enable a loop in LUNA first');
+      startTick = loopStart.value ?? 0;
+      stopTick = loopStop.value ?? 0;
+    } else if (range === 'selection') {
+      const { selectionStart, selectionStop } = this.session.context;
+      startTick = selectionStart.value ?? 0;
+      stopTick = selectionStop.value ?? 0;
+    } else {
+      const bar = this.barNumber(at);
+      const timeline = this.session.musical.timeline;
+      startTick = timeline.tickAt({ bar });
+      stopTick = timeline.tickAt({ bar: bar + range });
+    }
+    const draft = { id: crypto.randomUUID(), trackId, playlistId, startTick, stopTick };
+    this.checkDraft(draft);
+    return draft;
+  }
+
+  private checkDraft({ trackId, playlistId, startTick, stopTick }: ClipDraft, ignore?: Luna.Clip) {
+    const track = this.track;
+    const lane = this.session.playlists.byId(playlistId);
+    if (!track || this.trackId !== trackId || track.playlistUid.value !== playlistId ||
+        !lane || lane.trackUid.value !== trackId)
+      throw new Error('Track or playlist changed. Start a new draft');
+    if (track.frozen.value || lane.frozen.value) throw new Error('Unfreeze the track first');
+    if (!this.midiCapable)
+      throw new Error('Focus an instrument or MIDI track');
+    if (!Number.isSafeInteger(startTick) || !Number.isSafeInteger(stopTick) || stopTick <= startTick)
+      throw new Error('Choose a non-empty range in LUNA');
+    for (const c of lane.clips.items) {
+      if (c === ignore) continue;
+      if (c.start.value == null || c.stop.value == null) throw new Error('Waiting for clip bounds');
+      if (c.start.value < stopTick && c.stop.value > startTick)
+        throw new Error('Range overlaps clip “' + (c.name.value || c.id) + '”');
+    }
+    return lane;
+  }
+
   get selectedClipIds(): string[] {
     const context = this.session.context;
     const start = context.selectionStart.value, stop = context.selectionStop.value;
@@ -581,7 +656,9 @@ export class LunaAdapter {
     const path = `${this.store.path}/${trackId}`;
     const mirror = this.session.client.store;
     const cell = mirror.cell(path, 'state'), version = cell.version;
-    const reply = await mirror.load(path, { flatvalue: true, commands: false }) as { properties?: { state?: unknown } };
+    const created = mirror.cell(path, 'createdClips'), createdVersion = created.version;
+    const reply = await mirror.load(path, { flatvalue: true, commands: false }) as { properties?: { state?: unknown; createdClips?: unknown } };
+    if (created.version === createdVersion && !reply.properties?.createdClips) created.update(undefined);
     if (cell.version === version && !parseSaved(reply.properties?.state)) cell.update(undefined);
   }
 
@@ -655,7 +732,121 @@ export class LunaAdapter {
     }
   }
 
-  private async commit(label: string, doc: Document, notes: Target[] | null, variantId?: string) {
+  private async createClip(draft: ClipDraft, doc: Document, prior?: Saved) {
+    const lane = this.checkDraft(draft);
+    const { trackId, startTick, stopTick } = draft;
+    const fresh = doc.notes.filter(n => n.clipId === draft.id);
+    if (!fresh.length || trackId !== doc.trackId) throw new Error('Invalid drum clip draft');
+    const absolute = fresh.map(n => {
+      const start = startTick + Math.round(n.baseStartBeats * beat);
+      return { pitch: n.originalMidi, velocity: n.baseVelocity, startTick: start,
+        stopTick: start + Math.round(n.durationBeats * beat) };
+    });
+    const seeds = fresh.some(n => n.channel !== 0) ? absolute.slice(0, 1) : absolute;
+    const existing = new Set(lane.clips.items.map(c => c.id));
+    const registry = this.store.value<string[]>(trackId, 'createdClips');
+    const previous = registry.value;
+    const revision = crypto.randomUUID();
+    let created: Luna.Clip | undefined;
+    this.writing = true;
+    try {
+      const { clip, notes } = await lane.createNotes(seeds).catch(async error => {
+        created = await findSeeds(lane, existing, seeds);
+        throw error;
+      });
+      const returned = new Set(notes.map(n => n.rowid));
+      if (existing.has(clip.id) || !lane.clips.items.includes(clip) || clip.midi.notes.items.some(n => !returned.has(n.rowid))) {
+        // createNotes can land in a clip that moved under the stroke.
+        const inserted = notes.filter(n => !this.ids[clip.id + ':' + n.rowid]);
+        if (inserted.length) await clip.midi.deleteNotes(inserted);
+        throw new Error('Range overlaps clip “' + (clip.name.value || clip.id) + '”');
+      }
+      created = clip;
+      this.checkDraft(draft, clip);
+      if (clip.start.value !== startTick || clip.stop.value !== stopTick)
+        await clip.trim(startTick, stopTick);
+      await clip.midi.refresh();
+      await this.session.client.settled();
+      const start = clip.start.value;
+      if (start !== startTick || clip.stop.value !== stopTick)
+        throw new Error('LUNA did not apply the requested clip bounds');
+      fresh.forEach((n, i) => {
+        n.clipId = clip.id;
+        n.baseStartBeats = (absolute[i].startTick - start) / beat;
+      });
+      const expected = render(doc).filter(n => n.clipId === clip.id);
+      const target = new Map(expected.map(n => [shape(n), n]));
+      const matches = (rows: Row[]) => rows.length === expected.length &&
+        new Set(rows.map(shape)).size === expected.length &&
+        rows.every(r => target.get(shape(r))?.velocity === r.velocity && !r.muted);
+      // SDK note ticks already account for midiSourceStart. A left trim can
+      // leave that origin unchanged and move the seeds in session time.
+      const rows = read([clip]);
+      this.checkDraft(draft, clip);
+      if (this.disposed || parseSaved(this.store.value(trackId, 'state').value)?.revision !== this.revision ||
+          JSON.stringify(read(this.clips)) !== this.snapshot)
+        throw new Error('Track changed, retry the edit');
+      const current = midiClips(this.playlists(this.track));
+      if (!current.includes(clip) || current.length !== this.clips.length + 1 ||
+          this.clips.some(c => !current.includes(c))) throw new Error('Playlist changed, retry the edit');
+      this.clips = current;
+      const ids = { ...this.ids };
+      const replace = !matches(rows);
+      if (!replace) for (const row of rows) ids[row.key] = target.get(shape(row))!.id;
+      await this.session.transaction('Drum Programmer: New Drum Clip', async () => {
+        if (replace) {
+          if (rows.length) await clip.midi.deleteNotes(rows.map(r => r.note));
+          await clip.addNotes(expected.map(addition));
+        }
+        const state = JSON.stringify({ revision, doc, ids });
+        await this.store[prior ? 'set' : 'add'](trackId, 'state', state, { undoable: true });
+        await this.store[previous ? 'set' : 'add'](trackId, 'createdClips',
+          [...(previous ?? []), clip.id], { undoable: true });
+      });
+      const deadline = performance.now() + (this.options?.settleTimeoutMs ?? 2000);
+      for (;;) {
+        await clip.midi.refresh();
+        await this.session.client.settled();
+        if (parseSaved(this.store.value(trackId, 'state').value)?.revision !== revision ||
+            !registry.value?.includes(clip.id)) throw new Error('Document was not saved');
+        if (clip.start.value !== startTick || clip.stop.value !== stopTick)
+          throw new Error('Clip bounds changed during creation');
+        const actual = read([clip]);
+        if (matches(actual)) {
+          this.checkDraft(draft, clip);
+          if (JSON.stringify(read(this.clips.filter(c => c !== clip))) !== this.snapshot)
+            throw new Error('Track changed during creation');
+          for (const row of actual) this.ids[row.key] = target.get(shape(row))!.id;
+          break;
+        }
+        if (performance.now() >= deadline) throw new Error('New clip notes did not match the stroke');
+        await new Promise(resolve => setTimeout(resolve, 60));
+      }
+      this.revision = revision;
+      this.snapshot = JSON.stringify(read(this.clips));
+    } catch (error) {
+      try {
+        if (created) await created.delete();
+      } finally {
+        this.clips = this.clips.filter(c => c !== created);
+        await this.refreshState(trackId);
+        if (parseSaved(this.store.value(trackId, 'state').value)?.revision === revision) {
+          if (prior) await this.store.set(trackId, 'state', JSON.stringify(prior));
+          else await this.store.remove(trackId, 'state');
+        }
+        if (created && registry.value?.includes(created.id)) {
+          if (previous) await this.store.set(trackId, 'createdClips', previous);
+          else await this.store.remove(trackId, 'createdClips');
+        }
+      }
+      throw new Error('Could not create drum clip. ' + (error instanceof Error ? error.message : error));
+    } finally {
+      this.writing = false;
+      this.changed();
+    }
+  }
+
+  private async commit(label: string, doc: Document, notes: Target[] | null, variantId?: string, draft?: ClipDraft) {
     const before = read(this.clips);
     const current = midiClips(this.playlists(this.track));
     const prior = parseSaved(this.store.value<unknown>(doc.trackId, 'state').value);
@@ -663,6 +854,7 @@ export class LunaAdapter {
         prior?.revision !== this.revision || current.length !== this.clips.length ||
         current.some((c, i) => c !== this.clips[i]) || JSON.stringify(before) !== this.snapshot)
       throw new Error('Track changed, retry the edit');
+    if (draft) return this.createClip(draft, doc, prior);
     const revision = crypto.randomUUID();
     const ids = { ...this.ids };
     const target = new Map(notes?.map(n => [n.id, n]));

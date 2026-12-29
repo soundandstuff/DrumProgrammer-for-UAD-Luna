@@ -12,6 +12,18 @@
     <div id="variants" aria-label="Edit variants"></div>
     <label><input id="unmapped" type="checkbox" checked>Hide Unmapped</label>
     <label><input id="unused" type="checkbox" checked>Hide Unused</label>
+    <div id="clip-tools">
+      <button id="new-clip">New Drum Clip</button>
+      <select id="clip-range" aria-label="New drum clip range" title="Bars start at the playhead’s bar">
+        <option value="1">1 bar</option>
+        <option value="2" selected>2 bars</option>
+        <option value="4">4 bars</option>
+        <option value="8">8 bars</option>
+        <option value="loop">Loop</option>
+        <option value="selection">Selection</option>
+      </select>
+      <button id="cancel-clip" hidden>Cancel</button>
+    </div>
     <div id="hit-tools" role="group" aria-label="Hit editing">
       <button id="select-tool" title="Select (V)" aria-pressed="true">Select</button>
       <button id="draw-tool" title="Draw (D)" aria-pressed="false">Draw</button>
@@ -57,6 +69,7 @@
     <div id="extent"></div>
     <div id="viewport">
       <canvas aria-label="Drum hits"></canvas>
+      <button id="empty-clip" hidden>New Drum Clip</button>
     </div>
     <div id="labels"></div>
   </main>

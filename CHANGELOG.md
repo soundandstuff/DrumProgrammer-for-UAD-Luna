@@ -6,12 +6,16 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **New Drum Clip** opens a draft for a bar range, active loop or time selection.
+  The first hit or painted sequence creates the clip in LUNA.
 - **Draw Hits** with a double-click in Select or paint a sequence in Draw.
 - **Delete Hits** with Backspace, Delete or a click in Draw.
 - **Precision Nudge** moves selected hits by one grid step or 10 ms.
 
 ### Fixed
 
+- Switching to an older edit variant clears hits from Drum Programmer clips
+  absent from that version. Switching back restores them.
 - Deleting hits preserves the timing and humanize precedence of remaining hits
   when their selection scopes become identical.
 - **Option/Alt+Left/Right** follows the tempo map at the selected hits when

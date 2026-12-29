@@ -1,4 +1,4 @@
-import { clipAt, editable, type NoteEdit } from '../domain/noteEditing';
+import { clipAt, draftBounds, editable, type ClipDraft, type NoteEdit } from '../domain/noteEditing';
 import { mountPopover } from './popover';
 import { mountMapActions } from './mapActions';
 import { mountVariantsBar } from './variantsBar';
@@ -12,7 +12,7 @@ import type { MapStore } from '../luna/mapStore';
 import { mountMapMenu } from './mapMenu';
 import { populateSourceMapPicker } from './mapPicker';
 import { mountRemapPanel } from './remapPanel';
-import { gridBeats, type GridDivision, type GridModifier, type RenderedNote } from '../domain/transform';
+import { LUNA_TICKS_PER_BEAT as ticks, gridBeats, type GridDivision, type GridModifier, type RenderedNote } from '../domain/transform';
 import type { LunaAdapter } from '../luna/lunaAdapter';
 import { shiftedVelocity, velocityColor } from './velocityMath';
 import { mountVelocityLane } from './velocityLane';
@@ -116,6 +116,36 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   let hits: Hit[] = [];
   let rows: ReturnType<typeof visibleRows> = [];
   let drawing = false;
+  let draft: ClipDraft | undefined;
+  const newClip = document.querySelector<HTMLButtonElement>('#new-clip')!;
+  const emptyClip = document.querySelector<HTMLButtonElement>('#empty-clip')!;
+  const cancelClip = document.querySelector<HTMLButtonElement>('#cancel-clip')!;
+  const range = document.querySelector<HTMLSelectElement>('#clip-range')!;
+
+  function startDraft(at?: number) {
+    if (blocking() || engine.pendingPlan) return;
+    try {
+      const choice = range.value;
+      draft = at === undefined
+        ? adapter.draftRange(choice === 'loop' || choice === 'selection' ? choice : Number(choice))
+        : adapter.draftRange(1, at);
+      status.textContent = '';
+      setTool(true);
+      if (at === undefined) main.scrollLeft = Math.max(0, x(draft.startTick / ticks) - 24);
+    } catch (error) {
+      report(error instanceof Error ? error.message : error);
+    }
+  }
+
+  function discardDraft() {
+    draft = undefined;
+    status.textContent = '';
+    refresh();
+  }
+
+  for (const button of [newClip, emptyClip]) button.addEventListener('click', () => startDraft(), options);
+  cancelClip.addEventListener('click', discardDraft, options);
+
   const selectTool = document.getElementById('select-tool')!;
   const drawTool = document.getElementById('draw-tool')!;
   const velocity = input('draw-velocity');
@@ -217,6 +247,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function updateLock() {
+    newClip.disabled = emptyClip.disabled = range.disabled = blocking() || !!engine.pendingPlan;
+    cancelClip.hidden = !draft;
+    cancelClip.disabled = blocking();
     variants(blocking());
     mapActions.update(blocking());
     picker.setDisabled(blocking());
@@ -417,6 +450,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     frame = 0;
     const width = main.clientWidth - labels.offsetWidth, height = main.clientHeight;
     if (width <= 0 || !height) return;
+    if (!emptyClip.hidden) {
+      emptyClip.style.left = labels.offsetWidth + width / 2 + 'px';
+      emptyClip.style.top = height / 2 + 'px';
+    }
     const scale = window.devicePixelRatio;
     canvas.style.width = width + 'px';
     canvas.style.height = height + 'px';
@@ -451,6 +488,16 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       ctx.fillStyle = loop.active ? '#FFBB0012' : '#C5B38409';
       ctx.fillRect(left + from, top, to - from, height);
       vertical([loop.startBeats, loop.stopBeats], loop.active ? '#FFBB00' : '#897D5C');
+    }
+    if (draft) {
+      const from = x(draft.startTick / ticks), span = x(draft.stopTick / ticks) - from;
+      ctx.save();
+      ctx.fillStyle = '#FFBB0014';
+      ctx.fillRect(from, top, span, height);
+      ctx.strokeStyle = '#FFBB00';
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(from, top + 1, span, height - 2);
+      ctx.restore();
     }
     const stems = [];
     for (const hit of hits) {
@@ -554,6 +601,13 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   });
 
   window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && draft && (!blocking() || gesture?.paint) &&
+        !event.defaultPrevented && !document.querySelector('dialog[open]')) {
+      event.preventDefault();
+      // Escape during a painted stroke must also drop the stroke, or pointerup would still create the clip.
+      if (gesture?.paint) cancel();
+      return discardDraft();
+    }
     if (event.key === 'Escape' && (gesture?.paint || escapeFader(gesture))) {
       event.preventDefault();
       return cancel();
@@ -645,6 +699,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     refreshPending = false;
     cancel();
     if (trackId !== adapter.trackId) {
+      draft = undefined;
       mapActions.update(true, true);
       picker.close();
       choice = undefined;
@@ -652,6 +707,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       main.scrollTo(0, 0);
       status.textContent = '';
     }
+    if (draft?.playlistId !== adapter.playlistId) draft = undefined;
     trackId = adapter.trackId;
     const map = adapter.engine.activeMap;
     track.textContent = trackId ? adapter.trackName ?? '' : 'No focused track';
@@ -669,7 +725,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const indices = new Map(rows.map(({ pitch }, i) => [pitch, i]));
     updateLabels(trackId, rows);
     hits = [];
-    end = 0;
+    emptyClip.hidden = !trackId || !adapter.midiCapable || !!draft || [...bounds.values()].some(c => c.active);
+    end = draft ? draft.stopTick / ticks : 0;
     for (const clip of bounds.values()) end = Math.max(end, clip.absoluteStart + clip.lengthBeats);
     const visible = new Set<string>();
     for (const { id, pitch, clipId, startBeats, velocity } of available) {
@@ -719,8 +776,13 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   function editHits(label: string, edit: NoteEdit) {
     void lock.commit(async () => {
       const result = await engine.applyNoteEdit(label, edit, adapter.clipBounds);
+      if (options.signal.aborted) return;
+      if (edit.kind === 'insert' && edit.draft) {
+        draft = undefined;
+        refresh();
+      }
       if (result.skipped) report('Skipped hidden or unavailable hits: ' + result.skipped);
-      if (!result.selected || options.signal.aborted) return;
+      if (!result.selected) return;
       const ids = new Set(result.selected);
       selected.clear();
       for (const hit of hits) if (ids.has(hit.id)) selected.add(hit.id);
@@ -737,21 +799,25 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function startPaint(origin: Point, event: MouseEvent) {
     const row = yRow(origin.y);
-    if (!rows[row] || engine.pendingPlan) return;
-    const pitch = rows[row].pitch;
+    if (engine.pendingPlan) return;
     const snap = event.metaKey || event.ctrlKey ? undefined : getSnap();
     const at = beat(origin.x);
-    const bounds = adapter.clipBounds;
+    const proposed = draft && draftBounds(draft);
+    const creating = proposed && clipAt(proposed, at);
+    const bounds = proposed && creating ? proposed : adapter.clipBounds;
     const clip = clipAt(bounds, at);
     if (!clip) {
-      report('No MIDI clip at this position');
+      startDraft(at);
       return;
     }
+    if (!rows[row]) return;
+    const pitch = rows[row].pitch;
     const first = snap ? loopBeat(at, {
       ...snap, lines: (from, to) => lines(from, to).filter(line => clipAt(bounds, line)?.id === clip.id),
     }) : at;
     const edit = {
-      kind: 'insert' as const, beats: [first], pitch, velocity: drawVelocity(), durationBeats: snap?.step ?? 0.25,
+      kind: 'insert' as const, draft: creating ? draft : undefined, beats: [first],
+      pitch, velocity: drawVelocity(), durationBeats: snap?.step ?? 0.25,
     };
     void previewHit(pitch, edit.velocity).catch(report);
     return { row, first, step: step(), edit };
@@ -771,22 +837,22 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }, options);
 
   canvas.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || !lock.begin('grid')) return;
+    if (event.button !== 0 || blocking()) return;
     const origin = point(event);
     const row = yRow(origin.y);
     const anchor = hits.find(hit => hit.row === row && hitDiamond(origin, center(hit)));
     if (anchor && (drawing || event.altKey)) {
-      lock.end();
       editHits('Delete hit', { kind: 'delete', noteIds: [anchor.id] });
       return;
     }
     if (drawing) {
       const paint = startPaint(origin, event);
-      if (!paint) return lock.end();
+      if (!paint || !lock.begin('grid')) return;
       try { canvas.setPointerCapture(event.pointerId); } catch {}
       gesture = { pointer: event.pointerId, origin, paint, earliest: 0, before: new Set(selected), delta: 0 };
       return redraw();
     }
+    if (!lock.begin('grid')) return;
     if (!selectOnPointerDown(selected, anchor?.id, event.shiftKey)) {
       lock.end();
       updateBar();
@@ -828,7 +894,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       if (paint.direction === 'vertical') paint.edit.velocity = shiftedVelocity(drawVelocity(), -Math.round(dy));
       if (paint.direction === 'horizontal') {
         const count = Math.round((beat(p.x) - paint.first) / paint.step);
-        const bounds = adapter.clipBounds;
+        const bounds = paint.edit.draft ? draftBounds(paint.edit.draft) : adapter.clipBounds;
         paint.edit.beats = Array.from({ length: Math.abs(count) + 1 },
           (_, i) => paint.first + Math.sign(count) * i * paint.step).filter(at => clipAt(bounds, at));
       }
@@ -901,7 +967,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   setTool(false);
   void catalog();
   return () => {
-    source.hidden = true;
+    source.hidden = emptyClip.hidden = cancelClip.hidden = true;
     tools.remove();
     controller.abort();
     unsubscribe();
