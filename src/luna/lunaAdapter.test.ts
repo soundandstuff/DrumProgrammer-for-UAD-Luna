@@ -1,4 +1,4 @@
-import { captureHits, pasteTargetTick, preparePaste, readClipboard } from '../ui/hitClipboard';
+import { captureHits, pasteTargetTick, prepareDragCopy, preparePaste, readClipboard } from '../ui/hitClipboard';
 import { Luna } from '@uaudio/luna-builder-sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
@@ -899,6 +899,39 @@ it('duplicates by whole beats from the latest selection across a clip boundary',
     expect(ids).toHaveLength(2);
     expect(captureHits(adapter, new Set(ids), false).first).toBe(Math.round((offset + 0.3) * Luna.TICKS_PER_BEAT));
   }
+});
+
+it('checks diagonal moves at the destination and clamps group timing in one transaction', async () => {
+  const { adapter, engine, mock } = await setup([36, 38]);
+  const [a, b] = engine.getRenderedNotes();
+  const pitches = new Map([[a.id, 38]]);
+  const move = (deltaBeats: number) => engine.applyNoteEdit('Move hits', {
+    kind: 'move', pitches, deltaBeats,
+  }, adapter.clipBounds);
+  mock.transactions.length = 0;
+  await expect(move(1)).rejects.toThrow('Articulation change would overlap another hit');
+  expect(mock.transactions).toEqual([]);
+  pitches.set(b.id, 42);
+  await move(-2);
+  expect(mock.transactions).toEqual(['begin', 'commit']);
+  expect(engine.getRenderedNotes()).toMatchObject([
+    { pitch: 38, tick: 0, manualTiming: true },
+    { pitch: 42, tick: Luna.TICKS_PER_BEAT, manualTiming: true },
+  ]);
+});
+
+it('copies onto new rows at a relative time and selects only non-overlapping copies', async () => {
+  const { adapter, engine } = await setup([36, 38]);
+  const [a, b] = engine.getRenderedNotes();
+  const pitches = new Map([[b.id, 42], [a.id, 38]]);
+  const edit = prepareDragCopy(adapter, new Set(pitches.keys()), pitches, 1);
+  const result = await engine.applyNoteEdit('Copy hits', edit, adapter.clipBounds);
+  expect(result.skipped).toBe(1);
+  expect(result.selected).toHaveLength(1);
+  expect(engine.getRenderedNotes()).toMatchObject([a, b, {
+    id: result.selected![0], pitch: 42, tick: b.tick + Luna.TICKS_PER_BEAT,
+    articulationId: engine.activeMap.entries.find(e => e.midi === 42)!.articulationId,
+  }]);
 });
 
 it('switches rows in place, skips pre-roll and rejects collisions before writing', async () => {

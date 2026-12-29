@@ -1,4 +1,4 @@
-import { captureHits, isPaste, preparePaste, readClipboard } from './hitClipboard';
+import { captureHits, isPaste, prepareDragCopy, preparePaste, readClipboard } from './hitClipboard';
 import { showHitMenu, type HitAction } from './hitMenu';
 import { clipAt, draftBounds, editable, type ClipDraft, type NoteEdit } from '../domain/noteEditing';
 import { mountPopover } from './popover';
@@ -23,7 +23,7 @@ import { armLongPress, endLongPress, escapeFader, moveLongPress, velocitiesToSav
 import { mountTransformBar } from './transformBar';
 import { mountInstrumentLabels } from './instrumentLabels';
 import { visibleRows } from './rowFilter';
-import { beatX, dragDelta, followScrollLeft, hitDiamond, loopBeat, marquee, radius, rowHeight, rowPitches, rowY, xBeat, yRow, zoomScrollLeft, zoomScrollLeftAt, type Point } from './gridMath';
+import { beatX, dragAxis, dragDelta, dragRowOffset, followScrollLeft, hitDiamond, loopBeat, marquee, radius, rowHeight, rowPitches, rowY, xBeat, yRow, zoomScrollLeft, zoomScrollLeftAt, type DragAxis, type Point } from './gridMath';
 
 type Owner = 'grid' | 'velocity' | 'slider' | 'rename';
 export type EditLock = {
@@ -33,19 +33,29 @@ export type EditLock = {
 };
 
 type Hit = { clipId: string; id: string; row: number; beat: number; start: number; velocity: number };
+type HitDrag = {
+  anchor: Hit;
+  group: Hit[];
+  earliest: number;
+  last: Point;
+  copy: boolean;
+  shiftClick: boolean;
+  toggle: boolean;
+  moved: boolean;
+  axis?: DragAxis;
+  offset: number;
+};
 type Gesture = {
   pointer: number;
   origin: Point;
   before: Set<string>;
-  anchor?: Hit;
-  vertical?: { offset: number; moved: boolean };
+  drag?: HitDrag;
   paint?: {
-    row: number; first: number; step: number; direction?: 'horizontal' | 'vertical';
+    row: number; first: number; step: number; direction?: DragAxis;
     edit: Extract<NoteEdit, { kind: 'insert' }>;
   };
   press?: { timer: number; x: number; y: number };
   fader?: ReturnType<typeof openVelocityFader>;
-  earliest: number;
   box?: ReturnType<typeof marquee>;
   delta: number;
 };
@@ -98,6 +108,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const colors = input('velocity-colors');
   const colorsKey = 'drum-programmer.velocity-colors';
   try { colors.checked = localStorage.getItem(colorsKey) === 'true'; } catch {}
+  const lockCopyLane = input('lock-copy-lane');
+  const lockCopyKey = 'drum-programmer.lock-copy-lane';
+  try { lockCopyLane.checked = localStorage.getItem(lockCopyKey) === 'true'; } catch {}
   const division = document.querySelector<HTMLSelectElement>('#division')!;
   const modifier = document.querySelector<HTMLSelectElement>('#modifier')!;
   const controller = new AbortController();
@@ -546,20 +559,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       ctx.restore();
     }
     const stems = [];
-    const rowOffset = gesture?.vertical?.offset ?? rowStep?.offset ?? committingOffset;
-    for (const hit of hits) {
-      const active = selected.has(hit.id);
-      const start = previewBeats?.get(hit.id) ?? hit.beat;
-      // Share the stem's device-pixel center even at fractional beats and scroll offsets.
-      const viewportX = pixel(start + (active && gesture ? gesture.delta : 0));
-      const px = left + viewportX, py = rowY(hit.row + (active ? rowOffset : 0));
-      if (px < left - radius || px > left + width + radius) continue;
-      const velocity = velocityOf(hit);
-      stems.push({ id: hit.id, velocity, active, x: viewportX });
-      if (py < top - radius || py > top + height + radius) continue;
-      const previewing = gesture?.fader && previewVelocities?.has(hit.id);
-      ctx.fillStyle = colors.checked || previewing ? velocityColor(velocity)
-        : active ? '#FFBB00' : `rgba(229,245,255,${0.3 + velocity / 182})`;
+    const drag = gesture?.drag;
+    const rowOffset = drag?.offset ?? rowStep?.offset ?? committingOffset;
+    const delta = gesture?.delta ?? 0;
+    function diamond(px: number, py: number) {
       ctx.beginPath();
       ctx.moveTo(px, py - radius);
       ctx.lineTo(px + radius, py);
@@ -567,12 +570,39 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       ctx.lineTo(px - radius, py);
       ctx.closePath();
       ctx.fill();
+    }
+    for (const hit of hits) {
+      const active = selected.has(hit.id);
+      const start = previewBeats?.get(hit.id) ?? hit.beat;
+      // Share the stem's device-pixel center even at fractional beats and scroll offsets.
+      const moving = active && !drag?.copy;
+      const viewportX = pixel(start + (moving ? delta : 0));
+      const px = left + viewportX, py = rowY(hit.row + (moving ? rowOffset : 0));
+      if (px < left - radius || px > left + width + radius) continue;
+      const velocity = velocityOf(hit);
+      stems.push({ id: hit.id, velocity, active, x: viewportX });
+      if (py < top - radius || py > top + height + radius) continue;
+      const previewing = gesture?.fader && previewVelocities?.has(hit.id);
+      ctx.fillStyle = colors.checked || previewing ? velocityColor(velocity)
+        : active ? '#FFBB00' : `rgba(229,245,255,${0.3 + velocity / 182})`;
+      diamond(px, py);
       if (colors.checked && active) {
         ctx.strokeStyle = '#FFFFFF';
         ctx.lineWidth = 2;
         ctx.stroke();
         ctx.lineWidth = 1;
       }
+    }
+    if (drag?.copy && drag.moved && (delta || rowOffset)) {
+      ctx.save();
+      ctx.fillStyle = '#FFBB0066';
+      ctx.strokeStyle = '#FFBB00';
+      ctx.lineWidth = 2;
+      for (const hit of drag.group) {
+        diamond(left + pixel(hit.beat + delta), rowY(hit.row + rowOffset));
+        ctx.stroke();
+      }
+      ctx.restore();
     }
     if (gesture?.paint) {
       const { row, edit } = gesture.paint;
@@ -586,9 +616,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       }
     }
     velocityLane.draw(width, stems, selected.size > 0);
-    if (gesture?.fader && gesture.anchor) {
+    if (gesture?.fader && drag) {
       gesture.fader.position(canvas.getBoundingClientRect(), {
-        x: pixel(gesture.anchor.beat), y: rowY(gesture.anchor.row) - top,
+        x: pixel(drag.anchor.beat), y: rowY(drag.anchor.row) - top,
       });
     }
     if (gesture?.box) {
@@ -814,7 +844,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       stepQueue!.actions.length = 0;
       return;
     }
-    if (event.key === 'Escape' && gesture?.vertical) {
+    if (event.key === 'Escape' && gesture?.drag && !gesture.fader) {
       event.preventDefault();
       return cancel();
     }
@@ -904,7 +934,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function cancel() {
     cancelRowStep();
-    if (gesture?.vertical) {
+    if (gesture?.drag?.copy) {
       selected.clear();
       for (const id of gesture.before) selected.add(id);
     }
@@ -1025,7 +1055,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       const result = await engine.applyNoteEdit(label, edit, adapter.clipBounds);
       saved = true;
       if (options.signal.aborted) return;
-      if (preview && edit.kind === 'articulation' && result.skipped < edit.pitches.size)
+      if (preview && 'pitches' in edit && result.skipped < edit.pitches.size)
         void previewHit(edit.pitches.get(preview.id)!, preview.velocity).catch(report);
       if ('draft' in edit && edit.draft) {
         draft = undefined;
@@ -1109,9 +1139,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
           return;
         }
         if (clicked && !anchor) return;
-        if (selectOnPointerDown(selected, anchor?.id, shiftKey)) {
-          selectOnClick(selected, anchor?.id, shiftKey, 0);
-        }
+        const toggle = selectOnPointerDown(selected, anchor?.id, shiftKey);
+        selectOnClick(selected, anchor?.id, shiftKey, false, toggle);
         updateBar();
         redraw();
       })) return;
@@ -1129,23 +1158,25 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       const paint = startPaint(origin, event);
       if (!paint || !lock.begin('grid')) return;
       try { canvas.setPointerCapture(event.pointerId); } catch {}
-      gesture = { pointer: event.pointerId, origin, paint, earliest: 0, before: new Set(selected), delta: 0 };
+      gesture = { pointer: event.pointerId, origin, paint, before: new Set(selected), delta: 0 };
       return redraw();
     }
     if (!lock.begin('grid')) return;
-    const original = anchor && event.altKey ? new Set(selected) : undefined;
-    if (!selectOnPointerDown(selected, anchor?.id, event.shiftKey)) {
-      lock.end();
-      updateBar();
-      return redraw();
-    }
+    const before = anchor && event.altKey ? new Set(selected) : undefined;
+    const toggle = selectOnPointerDown(selected, anchor?.id, event.shiftKey);
     velocityLane.readout();
-    let earliest = Infinity;
-    for (const hit of hits) if (selected.has(hit.id)) earliest = Math.min(earliest, hit.start);
     try { canvas.setPointerCapture(event.pointerId); } catch {}
-    gesture = { pointer: event.pointerId, origin, anchor, earliest, before: original ?? new Set(selected), delta: 0 };
-    if (anchor && event.altKey) gesture.vertical = { offset: 0, moved: false };
-    else if (anchor && !event.shiftKey) {
+    gesture = { pointer: event.pointerId, origin, before: before ?? new Set(selected), delta: 0 };
+    if (anchor) {
+      const group = hits.filter(hit => selected.has(hit.id));
+      const copy = event.altKey;
+      // Copies may cross clip boundaries. Moves stay relative to each source clip.
+      const earliest = group.reduce((min, hit) => Math.min(min, copy ? hit.beat : hit.start), Infinity);
+      gesture.drag = {
+        anchor, group, earliest, copy, last: origin, shiftClick: event.shiftKey, toggle, moved: false, offset: 0,
+      };
+    }
+    if (anchor && !event.altKey && !event.shiftKey) {
       const x = event.clientX, y = event.clientY;
       armLongPress(gesture, anchor, hits, selected, x, y, openVelocityFader, draw);
     }
@@ -1160,6 +1191,38 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     return velocitiesToSave(result);
   }
 
+  function previewDrag(state: Gesture, p: Point, shift: boolean) {
+    const { drag } = state;
+    if (!drag) return;
+    const { anchor, earliest, group, copy } = drag;
+    const dx = p.x - state.origin.x, dy = p.y - state.origin.y;
+    drag.last = p;
+    drag.moved ||= Math.hypot(dx, dy) >= 4;
+    drag.axis = dragAxis(dx, dy, shift, drag.axis);
+    if (state.press && (shift || drag.moved)) endLongPress(state);
+
+    const offset = yRow(p.y) - anchor.row;
+    drag.offset = drag.axis === 'horizontal' || (copy && lockCopyLane.checked)
+      ? 0 : dragRowOffset(group, rows.length, offset);
+
+    if (drag.axis === 'vertical' || Math.abs(dx) < 3 || (!drag.moved && (copy || drag.shiftClick))) {
+      state.delta = 0;
+    } else {
+      const delta = dx / zoom;
+      const target = Math.max(0, anchor.beat + delta);
+      const grid = input('snap').checked ? lines(target - 2, target + 2) : [];
+      state.delta = dragDelta(anchor.beat, delta, earliest, grid);
+    }
+    redraw();
+  }
+
+  for (const type of ['keydown', 'keyup'] as const) {
+    window.addEventListener(type, event => {
+      if (event.key === 'Shift' && gesture?.drag && !gesture.fader)
+        previewDrag(gesture, gesture.drag.last, type === 'keydown');
+    }, options);
+  }
+
   function move(event: PointerEvent) {
     if (gesture?.pointer !== event.pointerId) return;
     const fader = moveLongPress(gesture, event.clientX, event.clientY);
@@ -1168,13 +1231,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return;
     }
     const p = point(event);
-    const { anchor, origin, earliest, before, paint } = gesture;
-    if (gesture.vertical && anchor) {
-      const offset = yRow(p.y) - anchor.row;
-      gesture.vertical.moved ||= Math.hypot(p.x - origin.x, p.y - origin.y) >= 4;
-      if (hits.every(hit => !selected.has(hit.id) || rows[hit.row + offset])) gesture.vertical.offset = offset;
-      return redraw();
-    }
+    const { drag, origin, before, paint } = gesture;
+    if (drag) return previewDrag(gesture, p, event.shiftKey);
     if (paint) {
       const dx = p.x - origin.x, dy = p.y - origin.y;
       if (!paint.direction && Math.max(Math.abs(dx), Math.abs(dy)) >= 4)
@@ -1188,21 +1246,32 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       }
       return redraw();
     }
-    if (anchor) {
-      const dx = p.x - origin.x;
-      const delta = dx / zoom;
-      const target = Math.max(0, anchor.beat + delta);
-      const grid = input('snap').checked ? lines(target - 2, target + 2) : [];
-      gesture.delta = Math.abs(dx) < 3 ? 0 : dragDelta(anchor.beat, delta, earliest, grid);
-    } else {
-      const box = gesture.box = marquee(origin, p);
-      for (const hit of hits) {
-        if (before.has(hit.id) || box.contains(center(hit))) selected.add(hit.id);
-        else selected.delete(hit.id);
-      }
-      velocityLane.readout();
+    const box = gesture.box = marquee(origin, p);
+    for (const hit of hits) {
+      if (before.has(hit.id) || box.contains(center(hit))) selected.add(hit.id);
+      else selected.delete(hit.id);
     }
+    velocityLane.readout();
     redraw();
+  }
+
+  function dropHits(drag: HitDrag, delta: number) {
+    const { anchor, group, offset, copy } = drag;
+    if (!copy && !offset) {
+      lock.commit(() => adapter.engine.moveNotes([...selected], delta));
+      return;
+    }
+    if (!copy && !delta) return changeRows(offset, undefined, anchor);
+
+    const pitches = rowPitches(group, rows, offset);
+    if (!pitches) return;
+    if (copy) {
+      try {
+        editHits('Copy hits', prepareDragCopy(adapter, selected, pitches, delta, draft));
+      } catch (error) { report(error); }
+    } else {
+      editHits('Move hits', { kind: 'move', pitches, deltaBeats: delta }, anchor);
+    }
   }
 
   window.addEventListener('pointermove', move, options);
@@ -1216,21 +1285,16 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return;
     }
     move(event);
-    const { delta, anchor, paint, vertical } = gesture;
-    if (vertical && anchor) {
+    const { delta, drag, paint } = gesture;
+    if (drag) {
+      const changed = !!(delta || drag.offset);
+      selectOnClick(selected, drag.anchor.id, drag.shiftClick, changed || drag.moved, drag.toggle);
       finishGridGesture();
-      if (vertical.offset) changeRows(vertical.offset, undefined, anchor);
-      else if (!vertical.moved) editHits('Delete hit', { kind: 'delete', noteIds: [anchor.id] });
+      if (changed && (!drag.copy || drag.moved)) dropHits(drag, delta);
       return;
     }
-    if (paint) {
-      finishGridGesture();
-      editHits('Draw hits', paint.edit);
-      return;
-    }
-    selectOnClick(selected, anchor?.id, event.shiftKey, delta);
     finishGridGesture();
-    if (delta) lock.commit(() => adapter.engine.moveNotes([...selected], delta));
+    if (paint) editHits('Draw hits', paint.edit);
   }, options);
 
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
@@ -1246,6 +1310,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   main.addEventListener('scroll', draw, options);
   follow.addEventListener('change', () => {
     try { localStorage.setItem(followKey, String(follow.checked)); } catch {}
+  }, options);
+  lockCopyLane.addEventListener('change', () => {
+    try { localStorage.setItem(lockCopyKey, String(lockCopyLane.checked)); } catch {}
   }, options);
   colors.addEventListener('change', () => {
     try { localStorage.setItem(colorsKey, String(colors.checked)); } catch {}

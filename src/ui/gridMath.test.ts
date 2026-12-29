@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { parseDrumMapCsv } from '../domain/mapParser';
-import { chipLefts, dragDelta, followScrollLeft, hitDiamond, loopBeat, marquee, resizeLoop, rowPitches, xBeat, zoomScrollLeft, zoomScrollLeftAt } from './gridMath';
+import { chipLefts, dragAxis, dragDelta, dragRowOffset, followScrollLeft, hitDiamond, loopBeat, marquee, resizeLoop, rowPitches, xBeat, zoomScrollLeft, zoomScrollLeftAt } from './gridMath';
 import { visibleRows } from './rowFilter';
 
 it('anchors zoom at the center beat after scrolling and pins the left edge', () => {
@@ -106,4 +106,21 @@ it('steps from the original rows and stops the whole group at either visible edg
   expect(rowPitches(hits, rows, -2)).toBeUndefined();
   expect(rowPitches(hits, rows, 2)).toEqual(new Map([['a', 48], ['b', 36]]));
   expect(rowPitches(hits, rows, 3)).toBeUndefined();
+});
+
+it('latches the dominant pixel direction until Shift is released and breaks ties horizontally', () => {
+  expect(dragAxis(2, -2, true)).toBeUndefined();
+  const axis = dragAxis(-4, 4, true);
+  expect(axis).toBe('horizontal');
+  expect(dragAxis(1, 30, true, axis)).toBe(axis);
+  const released = dragAxis(1, 30, false, axis);
+  expect(released).toBeUndefined();
+  expect(dragAxis(1, 30, true, released)).toBe('vertical');
+});
+
+it('clamps direct jumps past either visible edge and preserves offsets within range', () => {
+  const group = [{ row: 3 }, { row: 1 }];
+  expect(dragRowOffset(group, 6, -10)).toBe(-1);
+  expect(dragRowOffset(group, 6, 10)).toBe(2);
+  expect(dragRowOffset(group, 6, 1)).toBe(1);
 });

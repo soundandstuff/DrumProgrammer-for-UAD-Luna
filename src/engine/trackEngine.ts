@@ -20,6 +20,14 @@ type Input = RawNote & { muted: boolean };
 type Commit = (label: string, doc: Document, notes: ClipNote[] | null, draft?: ClipDraft) => Promise<Document | void>;
 export type ClipNote = ReturnType<typeof render>[number];
 
+function moveDelta(rendered: RenderedNote[], ids: Set<string>, deltaBeats: number) {
+  for (const note of rendered) {
+    if (ids.has(note.id))
+      deltaBeats = Math.max(deltaBeats, -Math.max(0, note.startBeats));
+  }
+  return deltaBeats;
+}
+
 function normalizeScope(scope: TransformScope): TransformScope {
   switch (scope.kind) {
     case 'track': return { kind: 'track' };
@@ -198,10 +206,11 @@ export class TrackEngine {
       return { selected: [...existing, ...selected], skipped: 0 };
     }
 
-    const requested = new Set(edit.kind === 'articulation' ? edit.pitches.keys() : edit.noteIds);
+    const requested = new Set('pitches' in edit ? edit.pitches.keys() : edit.noteIds);
     const ids = new Set(rendered.filter(n => requested.has(n.id) && editable(n, bounds)).map(n => n.id));
     const skipped = requested.size - ids.size;
-    if (ids.size && edit.kind === 'articulation') {
+    if (ids.size && 'pitches' in edit) {
+      const delta = edit.kind === 'move' ? moveDelta(rendered, ids, edit.deltaBeats) : 0;
       const occupied = new Set(rendered.filter(n => !ids.has(n.id))
         .map(n => position(n.clipId, n.pitch, n.tick)));
       const changed: Document['notes'] = [];
@@ -209,10 +218,15 @@ export class TrackEngine {
         if (!ids.has(n.id)) return n;
         const pitch = edit.pitches.get(n.id)!;
         if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127) throw new Error('Invalid articulation pitch');
-        const key = position(n.clipId, pitch, rendered[i].tick);
+        const start = rendered[i].startBeats + delta;
+        const key = position(n.clipId, pitch, Math.round(start * LUNA_TICKS_PER_BEAT));
         if (occupied.has(key)) throw new Error('Articulation change would overlap another hit');
         occupied.add(key);
         const next = { ...n, originalMidi: pitch, articulationId: this.row(pitch) };
+        if (edit.kind === 'move') {
+          next.baseStartBeats = start;
+          next.manualTiming = true;
+        }
         delete next.exactPitch;
         changed.push(next);
         return next;
@@ -234,10 +248,7 @@ export class TrackEngine {
   moveNotes(noteIds: string[], deltaBeats: number) {
     const ids = new Set(noteIds);
     const rendered = this.getRenderedNotes();
-    for (const note of rendered) {
-      if (ids.has(note.id))
-        deltaBeats = Math.max(deltaBeats, -Math.max(0, note.startBeats));
-    }
+    deltaBeats = moveDelta(rendered, ids, deltaBeats);
     return this.edit('Move notes', { notes: this.doc.notes.map((n, i) => ids.has(n.id)
       ? { ...n, baseStartBeats: rendered[i].startBeats + deltaBeats, manualTiming: true } : n) });
   }

@@ -32,6 +32,7 @@ export type PasteHit = {
 
 export type NoteEdit =
   | { kind: 'paste'; hits: PasteHit[]; draft?: ClipDraft }
+  | { kind: 'move'; pitches: Map<string, number>; deltaBeats: number }
   | { kind: 'articulation'; pitches: Map<string, number> }
   | { kind: 'insert'; draft?: ClipDraft; beats: number[]; pitch: number; velocity: number; durationBeats: number }
   | { kind: 'delete'; noteIds: string[] }

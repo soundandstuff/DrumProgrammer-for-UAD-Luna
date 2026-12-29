@@ -519,7 +519,7 @@ header button:disabled { opacity: 0.5; cursor: default; }
 .popover button { border-color: transparent; }
 .popover label { padding: 0 4px; }
 #settings label:hover, .versions [aria-pressed=true] { background: var(--luna-list-color-selected-row); }
-#settings .popover { width: 156px; }
+#settings .popover { width: max-content; }
 #map-actions .popover { width: 242px; }
 .midi-export label:has(select) { display: grid; margin-bottom: 6px; }
 .midi-export select { min-width: 0; width: 100%; }

@@ -14,12 +14,12 @@ export type LongPress<F extends Fader = Fader> = {
   delta: number;
 };
 
-/** Returns false when Shift-click removed the anchor and no gesture starts. */
+/** Defer toggling a selected hit until release so Shift can also lock a group drag. */
 export function selectOnPointerDown(selected: Set<string>, anchorId: string | undefined, shift: boolean) {
-  if (anchorId && shift && selected.delete(anchorId)) return false;
+  const toggle = !!anchorId && shift && selected.has(anchorId);
   if (!shift && (!anchorId || !selected.has(anchorId))) selected.clear();
   if (anchorId) selected.add(anchorId);
-  return true;
+  return toggle;
 }
 
 export function armLongPress<F extends Fader>(
@@ -59,8 +59,11 @@ export function velocitiesToSave({ updates, changed }: { updates: Velocity[]; ch
 }
 
 /** A plain click on a note without a drag reduces the selection to that note. */
-export function selectOnClick(selected: Set<string>, anchorId: string | undefined, shift: boolean, delta: number) {
-  if (!delta && anchorId && !shift) {
+export function selectOnClick(selected: Set<string>, anchorId: string | undefined, shift: boolean,
+                              moved: boolean, toggle = false) {
+  if (!anchorId || moved) return;
+  if (toggle) selected.delete(anchorId);
+  else if (!shift) {
     selected.clear();
     selected.add(anchorId);
   }
