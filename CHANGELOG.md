@@ -8,6 +8,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Hit Clipboard** shares copied and cut hits between Drum Programmer windows.
   Paste at the playhead, next beat or next bar, or duplicate the selection.
+  Pasted and duplicated hits keep their original length.
 - **Articulation Switch** moves hits with Option/Alt-drag or Option/Alt+Up/Down.
   The grid context menu includes a searchable articulation list and hit actions.
 

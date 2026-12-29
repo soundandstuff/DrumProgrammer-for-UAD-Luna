@@ -117,7 +117,8 @@ export function planInsert(edit: Extract<NoteEdit, { kind: 'insert' | 'paste' }>
     if (other && editable(other, bounds)) existing.add(other.id);
     if (other || added.has(key)) continue;
     added.add(key);
-    const length = Math.min(ticks(clip.lengthBeats) - tick, Math.max(1, ticks(durationBeats)));
+    const requested = Math.max(1, ticks(durationBeats));
+    const length = edit.kind === 'paste' ? requested : Math.min(ticks(clip.lengthBeats) - tick, requested);
     fresh.push({ clipId: clip.id, baseStartBeats: tick / beat, durationBeats: length / beat,
       originalMidi: pitch, channel: hit.channel, baseVelocity: velocity, userMuted: hit.userMuted,
       articulationId: hit.articulationId, ...(hit.exactPitch != null && { exactPitch: pitch }) });
