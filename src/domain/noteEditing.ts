@@ -43,7 +43,22 @@ export function editTransforms(doc: TrackDocument, removed?: Set<string>) {
     if (removed && entry.scope.kind === 'selection')
       entry.scope.noteIds = entry.scope.noteIds.filter(id => !removed.has(id));
   }
-  return transforms.filter(({ scope }) => scope.kind !== 'selection' || scope.noteIds.length);
+  const retained = transforms.filter(({ scope }) => scope.kind !== 'selection' || scope.noteIds.length);
+  if (!removed) return retained;
+  // Deletion can make different selections identical. Keep the latest setting
+  // at its own position to preserve precedence over intervening transforms.
+  const seen = new Set<string>();
+  const result: typeof retained = [];
+  for (let i = retained.length - 1; i >= 0; i--) {
+    const entry = retained[i];
+    if (entry.scope.kind === 'selection') {
+      const key = JSON.stringify([!!entry.quantize, [...new Set(entry.scope.noteIds)].sort()]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    result.push(entry);
+  }
+  return result.reverse();
 }
 
 export function planInsert(edit: Extract<NoteEdit, { kind: 'insert' }>, notes: Hit[], bounds: Bounds) {

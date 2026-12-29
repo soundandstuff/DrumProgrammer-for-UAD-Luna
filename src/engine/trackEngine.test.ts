@@ -276,3 +276,25 @@ it('preserves a drawn alternative pitch through a map copy and releases it on sw
   expect(engine.document.notes[0].exactPitch).toBeUndefined();
   expect(engine.getRenderedNotes()[0].pitch).not.toBe(37);
 });
+
+it('preserves timing precedence when deletion makes selection scopes identical', async () => {
+  const engine = new TrackEngine();
+  engine.loadFromClips('kit', ['a', 'b', 'c', 'd'].map(id => ({
+    id, clipId: 'c', pitch: 36, channel: 9, muted: false, startBeats: 0.1, durationBeats: 0.1, velocity: 80,
+  })), getBuiltInMap('gm')!);
+  const q = { gridBeats: 1, strength: 1, swing: 0 };
+  const humanize = { seed: 1, maxOffsetBeats: 0, maxVelocityChange: 10 };
+  await engine.setHumanize(humanize, { kind: 'selection', noteIds: ['a', 'b'] });
+  await engine.setQuantize(q, { kind: 'selection', noteIds: ['a', 'b'] });
+  await engine.setQuantize({ ...q, strength: 0 });
+  await engine.setQuantize(q, { kind: 'selection', noteIds: ['c', 'a'] });
+  await engine.applyNoteEdit('Delete', { kind: 'delete', noteIds: ['b', 'c'] }, bounds);
+  await engine.setHumanize({ ...humanize, maxVelocityChange: 0 }, { kind: 'selection', noteIds: ['d'] });
+  expect(engine.getRenderedNotes()[0]).toMatchObject({ id: 'a', startBeats: 0 });
+  expect(engine.transforms.map(t => [t.scope, t.quantize?.strength ?? null])).toEqual([
+    [{ kind: 'selection', noteIds: ['a'] }, null],
+    [{ kind: 'track' }, 0],
+    [{ kind: 'selection', noteIds: ['a'] }, 1],
+    [{ kind: 'selection', noteIds: ['d'] }, null],
+  ]);
+});

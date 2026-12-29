@@ -712,3 +712,17 @@ it('paints once, selects collisions and deletes visible hits without losing spli
     .toEqual([-0.5 * Luna.TICKS_PER_BEAT, 2 * Luna.TICKS_PER_BEAT]);
   expect(mock.transactions).toEqual(['begin', 'commit', 'begin', 'commit']);
 });
+
+it('calculates timed nudges through the tempo map at the selected position', async () => {
+  const { adapter, session } = await setup();
+  const beat = Luna.TICKS_PER_BEAT;
+  expect(adapter.timedNudge(1, 1)).toBeCloseTo(0.02, 8);
+  await session.musical.setTempo(60, 2 * beat);
+  await session.client.settled();
+  const timeline = session.musical.timeline;
+  await vi.waitFor(() => expect(timeline.tempoAt(2 * beat)).toBe(60));
+  expect(adapter.bpm).toBe(120);
+  expect(adapter.timedNudge(3, 1)).toBeCloseTo(0.01, 8);
+  expect(adapter.timedNudge(2, -1)).toBeCloseTo(-0.02, 8);
+  expect(adapter.timedNudge(1.99, 1)).toBeCloseTo(0.015, 8);
+});

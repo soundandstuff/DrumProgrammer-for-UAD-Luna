@@ -12,6 +12,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Deleting hits preserves the timing and humanize precedence of remaining hits
+  when their selection scopes become identical.
+- **Option/Alt+Left/Right** follows the tempo map at the selected hits when
+  moving them by 10 ms.
 - The grid excludes incomplete notes and hits outside trimmed clip boundaries
   from display and selection.
 

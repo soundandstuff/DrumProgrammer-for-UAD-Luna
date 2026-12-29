@@ -458,6 +458,20 @@ export class LunaAdapter {
     }
   }
 
+  timedNudge(position: number, direction: number): number {
+    try {
+      const timeline = this.session.musical.timeline;
+      if (timeline.tempoLoaded) {
+        const tick = Math.round(position * beat);
+        const delta = (timeline.tickAtSeconds(timeline.seconds(tick) + direction * 0.01) - tick) / beat;
+        if (Number.isFinite(delta)) return delta;
+      }
+    } catch {
+      // Use the same fallback as when the tempo map is unavailable.
+    }
+    return direction * this.bpm / 6000;
+  }
+
   get timeSignature() {
     return this.session.transport.timeSignature.value ?? { numerator: 4, denominator: 4 };
   }

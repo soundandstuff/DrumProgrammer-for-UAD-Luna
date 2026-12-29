@@ -112,8 +112,9 @@ each move before dragging again. Use LUNA undo to revert.
 - Click a hit in **Draw** or **Option/Alt-click** in either tool to erase it.
   **Backspace** or **Delete** removes the selected hits and keeps the clip.
 - **Left/Right** moves the selection by one grid step, including triplet or
-  dotted timing. **Option/Alt+Left/Right** moves it by 10 ms, even with Snap
-  off. The group stops together at clip boundaries.
+  dotted timing. **Option/Alt+Left/Right** moves it by 10 ms according to the
+  tempo map, even with Snap off. A group uses the position of its earliest hit
+  and stops together at clip boundaries.
 
 ## Switching drum maps
 

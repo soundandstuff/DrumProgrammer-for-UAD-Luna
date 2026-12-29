@@ -585,7 +585,13 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       event.preventDefault();
       const noteIds = [...selected];
       if (direction) {
-        const deltaBeats = direction * (event.altKey ? adapter.bpm / 6000 : step());
+        let deltaBeats: number;
+        if (event.altKey) {
+          // Use one distance for the whole selection to preserve its spacing.
+          const first = hits.reduce<Hit | undefined>((earliest, hit) =>
+            selected.has(hit.id) && (!earliest || hit.beat < earliest.beat) ? hit : earliest, undefined);
+          deltaBeats = first ? adapter.timedNudge(first.beat, direction) : direction * adapter.bpm / 6000;
+        } else deltaBeats = direction * step();
         editHits('Nudge hits', { kind: 'nudge', noteIds, deltaBeats });
       } else editHits('Delete hits', { kind: 'delete', noteIds });
       return;
