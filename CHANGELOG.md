@@ -20,6 +20,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Commands and selection clicks made immediately after an Option/Alt+Up/Down
+  articulation step run after that step is saved. Switching tools or changing
+  row filters also saves the pending articulation step.
+- Double-clicking Humanize Vel at the beginning of a save resets it afterwards.
 - Paste commands show their target bar and beat. Next Beat and Next Bar use
   the right-click position. Next Bar starts on the downbeat and keeps the
   group spacing. Duplicate to Next Bar retains each hit’s in-bar offset.

@@ -75,9 +75,10 @@ async function check(browser) {
   await page.evaluate(() => {
     mock.transactions.length = 0;
     // Hold the write open so both the immediate lock and delayed dimming can be observed.
-    const remove = clip.midi.deleteNotes.bind(clip.midi);
+    const remove = window.originalRemove = clip.midi.deleteNotes.bind(clip.midi);
     clip.midi.deleteNotes = async notes => {
       window.initiallyDisabled = document.querySelector('#transforms').disabled;
+      window.initialOpacity = getComputedStyle(document.querySelector('[role=slider][aria-label="Humanize Vel"]')).opacity;
       await new Promise(resolve => { window.resumeWrite = resolve; });
       return remove(notes);
     };
@@ -86,14 +87,109 @@ async function check(browser) {
   await step('Down');
   await step('Down');
   await page.waitForFunction(() => !!window.resumeWrite);
-  assert.equal(await page.evaluate(() => initiallyDisabled), false);
+  assert.deepEqual(await page.evaluate(() => [initiallyDisabled, initialOpacity]), [true, '1']);
   assert.equal(await key('d', { metaKey: true }), true);
-  await page.waitForFunction(() => document.querySelector('#transforms').disabled);
+  // Cancel the queued duplicate to keep the original selection for the remaining checks.
+  assert.equal(await key('Escape', {}), true);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[role=slider][aria-label="Humanize Vel"]')).opacity === '0.45');
   await page.evaluate(() => resumeWrite());
   await page.waitForFunction(() => !document.querySelector('#transforms').disabled);
   assert.deepEqual(await page.evaluate(() => mock.transactions), ['begin', 'commit']);
   assert.deepEqual(await page.evaluate(() => previews), [38, 38, 36]);
   assert.deepEqual(await page.evaluate(() => clip.midi.notes.items.map(n => n.pitch).sort()), [36, 36, 38]);
+  // Commands and view changes must preserve a pending articulation step.
+  await page.evaluate(() => {
+    clip.midi.deleteNotes = window.originalRemove;
+    localStorage.removeItem('drum-programmer.hit-clipboard');
+  });
+  const settle = async () => {
+    await page.waitForTimeout(300);
+    await page.evaluate(() => mock.settled());
+    await page.waitForFunction(() => !document.querySelector('#transforms').disabled);
+  };
+  const pitchesNow = () => page.evaluate(() =>
+    [...clip.midi.notes.items].map(n => n.pitch).sort((a, b) => a - b));
+  const atRow = async (pitch, x) => {
+    const row = await page.locator('#labels [data-pitch]').evaluateAll(
+      (elements, pitch) => elements.findIndex(el => Number(el.getAttribute('data-pitch')) === pitch), pitch);
+    assert.notEqual(row, -1);
+    return { x, y: row * 26 + 13 };
+  };
+  const immediate = actions => page.evaluate(actions => {
+    for (const [kind, value] of actions) {
+      if (kind === 'key') {
+        const [key, modifiers] = value;
+        const code = key.length === 1 ? 'Key' + key.toUpperCase() : key;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key, code, cancelable: true, ...modifiers }));
+      } else if (kind === 'click') document.querySelector(value).click();
+      else if (kind === 'pointer') {
+        const canvas = document.querySelector('canvas[aria-label="Drum hits"]');
+        const rect = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(new PointerEvent('pointerdown', {
+          pointerId: 7, button: 0, bubbles: true, clientX: rect.left + value.x, clientY: rect.top + value.y,
+        }));
+        window.dispatchEvent(new PointerEvent('pointerup', {
+          pointerId: 7, button: 0, bubbles: true, clientX: rect.left + value.x, clientY: rect.top + value.y,
+        }));
+      }
+    }
+  }, actions);
+  const down = ['key', ['ArrowDown', { altKey: true }]];
+  const up = ['key', ['ArrowUp', { altKey: true }]];
+
+  await canvas.click({ position: await atRow(38, 200) });
+  await immediate([down, ['key', ['c', { ctrlKey: true }]]]);
+  await settle();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('drum-programmer.hit-clipboard') || 'null')?.[0]?.pitch), 36);
+  assert.deepEqual(await pitchesNow(), [36, 36, 36]);
+
+  await page.locator('#unused').uncheck();
+  await immediate([up, ['click', '#draw-tool']]);
+  await settle();
+  assert.deepEqual(await pitchesNow(), [36, 36, 37]);
+  await page.locator('#select-tool').click();
+
+  await immediate([up, ['click', '#unmapped']]);
+  await settle();
+  assert.deepEqual(await pitchesNow(), [36, 36, 38]);
+  await page.locator('#unmapped').check();
+  await page.locator('#unused').check();
+
+  // Select the other kick on the third beat and verify which hit was copied.
+  await immediate([down, ['pointer', await atRow(36, 296)]]);
+  await settle();
+  await key('c');
+  assert.deepEqual(await page.evaluate(() => {
+    const [hit] = JSON.parse(localStorage.getItem('drum-programmer.hit-clipboard'));
+    return [hit.pitch, hit.barOffset / Luna.TICKS_PER_BEAT];
+  }), [36, 3]);
+  // Hold the first Humanize Vel write so the second click occurs before dimming.
+  const velocity = page.getByRole('slider', { name: 'Humanize Vel' });
+  await velocity.focus();
+  await page.evaluate(() => {
+    const set = clip.midi.setVelocities.bind(clip.midi);
+    clip.midi.setVelocities = async values => {
+      const slider = document.querySelector('[role=slider][aria-label="Humanize Vel"]');
+      window.velocityInitial = {
+        disabled: document.querySelector('#transforms').disabled,
+        opacity: getComputedStyle(slider).opacity,
+        focused: document.activeElement === slider,
+      };
+      clip.midi.setVelocities = set;
+      await new Promise(resolve => { window.releaseVelocity = resolve; });
+      return set(values);
+    };
+    mock.transactions.length = 0;
+  });
+  await velocity.press('End');
+  await page.waitForFunction(() => !!window.releaseVelocity);
+  assert.deepEqual(await page.evaluate(() => window.velocityInitial), { disabled: true, opacity: '1', focused: true });
+  await velocity.dispatchEvent('dblclick');
+  await page.evaluate(() => window.releaseVelocity());
+  await page.waitForFunction(() => mock.transactions.filter(t => t === 'commit').length === 2);
+  await settle();
+  assert.equal(await velocity.getAttribute('aria-valuenow'), '0');
+
 }
 
 chromium.launch({ executablePath: process.env.CHROME_PATH }).then(async browser => {

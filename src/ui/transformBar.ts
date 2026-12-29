@@ -105,8 +105,10 @@ export function mountTransformBar(main: HTMLElement, lock: EditLock,
     }
   }, { signal });
 
-  function setDisabled(disabled: boolean) {
+  function setDisabled(disabled: boolean, delayDimming = false) {
     if (disabled) setOpen(false);
+    if (disabled && delayDimming) bar.setAttribute('data-delay-dimming', '');
+    else bar.removeAttribute('data-delay-dimming');
     bar.disabled = disabled;
     sliders.forEach(slider => slider.setDisabled(disabled || controls.disabled));
   }

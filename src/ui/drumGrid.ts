@@ -142,9 +142,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function discardDraft() {
+    const offset = flushForView();
     draft = undefined;
     report('');
-    refresh();
+    refreshView(offset);
   }
 
   for (const button of [newClip, emptyClip]) button.addEventListener('click', () => startDraft(), options);
@@ -167,11 +168,12 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function setTool(drawMode: boolean) {
     if (owner || engine.saving || paste) return;
+    const offset = flushForView();
     drawing = drawMode;
     selectTool.setAttribute('aria-pressed', String(!drawing));
     drawTool.setAttribute('aria-pressed', String(drawing));
     canvas.style.cursor = drawing ? 'crosshair' : '';
-    refresh();
+    refreshView(offset);
   }
   selectTool.addEventListener('click', () => setTool(false), options);
   drawTool.addEventListener('click', () => setTool(true), options);
@@ -185,6 +187,15 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   let pendingTimer: number | undefined;
   let rowStep: { hits: Hit[]; offset: number; pitches: Map<string, number>; timer: number } | undefined;
   let committingOffset = 0;
+  let stepQueue: {
+    actions: (() => void)[];
+    track: typeof adapter.trackId;
+    playlist: typeof adapter.playlistId;
+    map: typeof engine.activeMapId;
+    cancelled: boolean;
+  } | undefined;
+  let runningQueued = false;
+  let queuedEdit: Promise<boolean> | undefined;
   let frame = 0;
   let end = 0;
 
@@ -263,7 +274,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     variants(disabled);
     mapActions.update(disabled);
     picker.setDisabled(disabled);
-    transforms.setDisabled(!delayed && (!!paste || engine.saving || (!!owner && owner !== 'slider')));
+    const transformDisabled = !!paste || engine.saving || (!!owner && owner !== 'slider');
+    transforms.setDisabled(transformDisabled, delayed);
     source.disabled = disabled;
     remap.panel.disabled = !paste && disabled;
   }
@@ -299,6 +311,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
         pendingTimer = undefined;
         updateLock();
       }, 250);
+      transforms.setDisabled(true, true);
       report('');
       try {
         await edit();
@@ -666,12 +679,64 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     if (!offset || blocking() || engine.pendingPlan) return false;
     // Retain the preview on transport redraws until the model refreshes.
     committingOffset = offset;
-    editHits('Change articulation', { kind: 'articulation', pitches });
+    const queue = {
+      actions: [] as (() => void)[], track: adapter.trackId, playlist: adapter.playlistId,
+      map: engine.activeMapId, cancelled: false,
+    };
+    stepQueue = queue;
+    const saving = editHits('Change articulation', { kind: 'articulation', pitches });
+    void (async () => {
+      try {
+        let saved = await saving;
+        while (saved && !queue.cancelled && queue.actions.length) {
+          if (blocking() || engine.pendingPlan || queue.track !== adapter.trackId ||
+              queue.playlist !== adapter.playlistId || queue.map !== engine.activeMapId) break;
+          const action = queue.actions.shift()!;
+          queuedEdit = undefined;
+          runningQueued = true;
+          try { action(); }
+          finally { runningQueued = false; }
+          if (queuedEdit) saved = await queuedEdit;
+        }
+      } catch (error) {
+        report(error);
+      } finally {
+        if (stepQueue === queue) stepQueue = undefined;
+      }
+    })();
     return true;
   }
 
+  function afterRowStep(action: () => void) {
+    if (runningQueued) return false;
+    if (!stepQueue && !flushRowStep()) return false;
+    if (!stepQueue) return false;
+    stepQueue.actions.push(action);
+    return true;
+  }
+
+  function pendingRowActions() {
+    return !runningQueued && !!stepQueue && !stepQueue.cancelled;
+  }
+
+  function flushForView() {
+    flushRowStep();
+    return owner === 'pending' ? committingOffset : 0;
+  }
+
+  function refreshView(offset = flushForView()) {
+    refresh();
+    if (offset && owner === 'pending') {
+      committingOffset = offset;
+      redraw();
+    }
+  }
+
   function command(action: HitAction, target?: number) {
-    if (flushRowStep() || blocking() || engine.pendingPlan) return;
+    if (!runningQueued && (rowStep || stepQueue)) {
+      if (afterRowStep(() => command(action, target))) return;
+    }
+    if (blocking() || engine.pendingPlan) return;
     try {
       if (isPaste(action)) {
         const copied = readClipboard();
@@ -701,10 +766,17 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     } catch (error) { report(error); }
   }
 
-  canvas.addEventListener('contextmenu', event => {
+  canvas.addEventListener('contextmenu', openMenu, options);
+  function openMenu(event: MouseEvent) {
     event.preventDefault();
-    if (flushRowStep() || blocking() || engine.pendingPlan) return;
     const origin = point(event);
+    if (afterRowStep(() => {
+      if (!document.querySelector('dialog[open]')) showMenuAt(event, origin);
+    })) return;
+    if (blocking() || engine.pendingPlan) return;
+    showMenuAt(event, origin);
+  }
+  function showMenuAt(event: MouseEvent, origin: Point) {
     const anchor = hits.find(h => hitDiamond(origin, center(h)));
     if (anchor && !selected.has(anchor.id)) {
       selectOnPointerDown(selected, anchor.id, false);
@@ -715,7 +787,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const clipboard = readClipboard().length ? { adapter, anchorBeat, snap: getSnap() } : undefined;
     showHitMenu(event, engine.activeMap, !!selected.size, clipboard,
       command, pitch => changeRows(0, pitch), options.signal);
-  }, options);
+  }
 
   const shortcuts: Record<string, HitAction> = { c: 'Copy', x: 'Cut', v: 'Paste', d: 'Duplicate' };
   window.addEventListener('keydown', event => {
@@ -723,6 +795,12 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     if (event.key === 'Escape' && rowStep) {
       event.preventDefault();
       return cancelRowStep();
+    }
+    if (event.key === 'Escape' && pendingRowActions() && stepQueue!.actions.length) {
+      event.preventDefault();
+      stepQueue!.cancelled = true;
+      stepQueue!.actions.length = 0;
+      return;
     }
     if (event.key === 'Escape' && gesture?.vertical) {
       event.preventDefault();
@@ -758,13 +836,15 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
         event.preventDefault();
         return command(action);
       }
-      if (key !== 'a' || lock.active) return;
+      if (key !== 'a' || (lock.active && !pendingRowActions())) return;
       event.preventDefault();
-      if (flushRowStep()) return;
-      selected.clear();
-      for (const hit of hits) selected.add(hit.id);
-      updateBar(view => transforms.update(view, selected.size ? 'Selection' : undefined));
-      draw();
+      const selectAll = () => {
+        selected.clear();
+        for (const hit of hits) selected.add(hit.id);
+        updateBar(view => transforms.update(view, selected.size ? 'Selection' : undefined));
+        draw();
+      };
+      if (!afterRowStep(selectAll)) selectAll();
       return;
     }
     if (key === 'd' || key === 'v') {
@@ -773,20 +853,24 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return;
     }
     if (direction || key === 'delete' || key === 'backspace') {
-      if (!selected.size || blocking() || engine.pendingPlan) return;
+      if (!selected.size || (blocking() && !pendingRowActions()) || engine.pendingPlan) return;
       event.preventDefault();
-      if (flushRowStep()) return;
-      const noteIds = [...selected];
-      if (direction) {
-        let deltaBeats: number;
-        if (event.altKey) {
-          // Use one distance for the whole selection to preserve its spacing.
-          const first = hits.reduce<Hit | undefined>((earliest, hit) =>
-            selected.has(hit.id) && (!earliest || hit.beat < earliest.beat) ? hit : earliest, undefined);
-          deltaBeats = first ? adapter.timedNudge(first.beat, direction) : direction * adapter.bpm / 6000;
-        } else deltaBeats = direction * step();
-        editHits('Nudge hits', { kind: 'nudge', noteIds, deltaBeats });
-      } else editHits('Delete hits', { kind: 'delete', noteIds });
+      const timed = event.altKey;
+      const editSelection = () => {
+        if (!selected.size) return;
+        const noteIds = [...selected];
+        if (direction) {
+          let deltaBeats: number;
+          if (timed) {
+            // Use one distance for the whole selection to preserve its spacing.
+            const first = hits.reduce<Hit | undefined>((earliest, hit) =>
+              selected.has(hit.id) && (!earliest || hit.beat < earliest.beat) ? hit : earliest, undefined);
+            deltaBeats = first ? adapter.timedNudge(first.beat, direction) : direction * adapter.bpm / 6000;
+          } else deltaBeats = direction * step();
+          editHits('Nudge hits', { kind: 'nudge', noteIds, deltaBeats });
+        } else editHits('Delete hits', { kind: 'delete', noteIds });
+      };
+      if (!afterRowStep(editSelection)) editSelection();
       return;
     }
     if (key !== 't' && key !== 'z') return;
@@ -843,6 +927,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     refreshPending = false;
     committingOffset = 0;
     cancel();
+    if (stepQueue && (stepQueue.track !== adapter.trackId || stepQueue.playlist !== adapter.playlistId ||
+        stepQueue.map !== engine.activeMapId)) stepQueue.cancelled = true;
     if (trackId !== adapter.trackId) {
       draft = undefined;
       mapActions.update(true, true);
@@ -921,9 +1007,11 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     }, options);
   }
 
-  function editHits(label: string, edit: NoteEdit, preview?: Hit) {
-    void lock.commit(async () => {
+  function editHits(label: string, edit: NoteEdit, preview?: Hit): Promise<boolean> {
+    let saved = false;
+    const done = lock.commit(async () => {
       const result = await engine.applyNoteEdit(label, edit, adapter.clipBounds);
+      saved = true;
       if (options.signal.aborted) return;
       if (preview && edit.kind === 'articulation' && result.skipped < edit.pitches.size)
         void previewHit(edit.pitches.get(preview.id)!, preview.velocity).catch(report);
@@ -939,7 +1027,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       for (const hit of hits) if (ids.has(hit.id)) selected.add(hit.id);
       updateBar(view => transforms.update(view, selected.size ? 'Selection' : undefined));
       redraw();
-    });
+    }).then(() => saved);
+    if (runningQueued) queuedEdit = done;
+    return done;
   }
 
   async function previewHit(pitch: number, value: number) {
@@ -948,7 +1038,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     await adapter.audition(pitch, value, false);
   }
 
-  function startPaint(origin: Point, event: MouseEvent) {
+  function startPaint(origin: Point, event: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>) {
     const row = yRow(origin.y);
     if (engine.pendingPlan) return;
     const snap = event.metaKey || event.ctrlKey ? undefined : getSnap();
@@ -988,6 +1078,37 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }, options);
 
   canvas.addEventListener('pointerdown', event => {
+    if (!runningQueued && (rowStep || stepQueue) && event.button === 0) {
+      const origin = point(event);
+      const { shiftKey, altKey, metaKey, ctrlKey } = event;
+      const erase = drawing;
+      // Resolve the click against the preview the user saw before rows can change.
+      const preview = rowStep?.offset ?? committingOffset;
+      const clicked = hits.find(hit => {
+        const row = hit.row + (selected.has(hit.id) ? preview : 0);
+        return row === yRow(origin.y) && hitDiamond(origin, { x: x(hit.beat), y: rowY(row) });
+      });
+      const clickedPitch = rows[yRow(origin.y)]?.pitch;
+      if (afterRowStep(() => {
+        const anchor = clicked && hits.find(hit => hit.id === clicked.id);
+        if (erase && anchor && !altKey) {
+          editHits('Delete hit', { kind: 'delete', noteIds: [anchor.id] });
+          return;
+        }
+        if (erase && !clicked) {
+          const row = rows.findIndex(item => item.pitch === clickedPitch);
+          const paint = row < 0 ? null : startPaint({ x: origin.x, y: rowY(row) }, { metaKey, ctrlKey });
+          if (paint) editHits('Draw hit', paint.edit);
+          return;
+        }
+        if (clicked && !anchor) return;
+        if (selectOnPointerDown(selected, anchor?.id, shiftKey)) {
+          selectOnClick(selected, anchor?.id, shiftKey, 0);
+        }
+        updateBar();
+        redraw();
+      })) return;
+    }
     if (flushRowStep()) return;
     if (event.button !== 0 || blocking() || engine.pendingPlan) return;
     const origin = point(event);
@@ -1124,7 +1245,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     draw();
   }, options);
   for (const field of [division, modifier]) field.addEventListener('change', redraw, options);
-  for (const id of ['unmapped', 'unused']) input(id).addEventListener('change', refresh, options);
+  for (const id of ['unmapped', 'unused']) input(id).addEventListener('change', () => refreshView(), options);
   const observer = new ResizeObserver(resize);
   observer.observe(main);
   const unsubscribe = adapter.subscribeView(refresh, report);
