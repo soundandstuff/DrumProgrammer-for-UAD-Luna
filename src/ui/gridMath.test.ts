@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { parseDrumMapCsv } from '../domain/mapParser';
-import { chipLefts, dragDelta, followScrollLeft, hitDiamond, loopBeat, marquee, resizeLoop, xBeat, zoomScrollLeft, zoomScrollLeftAt } from './gridMath';
+import { chipLefts, dragDelta, followScrollLeft, hitDiamond, loopBeat, marquee, resizeLoop, rowPitches, xBeat, zoomScrollLeft, zoomScrollLeftAt } from './gridMath';
 import { visibleRows } from './rowFilter';
 
 it('anchors zoom at the center beat after scrolling and pins the left edge', () => {
@@ -97,4 +97,13 @@ it('allows free loop movement down to zero with a quarter-beat resize minimum', 
 it('nudges stacked marker chips apart so each keeps a clickable sliver', () => {
   expect(chipLefts([100, 100, 100, 110, 200])).toEqual([100, 116, 132, 148, 200]);
   expect(chipLefts([])).toEqual([]);
+});
+
+it('steps from the original rows and stops the whole group at either visible edge', () => {
+  const hits = [{ id: 'a', row: 1 }, { id: 'b', row: 2 }];
+  const rows = [62, 60, 55, 48, 36].map(pitch => ({ pitch }));
+  expect(rowPitches(hits, rows, -1)).toEqual(new Map([['a', 62], ['b', 60]]));
+  expect(rowPitches(hits, rows, -2)).toBeUndefined();
+  expect(rowPitches(hits, rows, 2)).toEqual(new Map([['a', 48], ['b', 36]]));
+  expect(rowPitches(hits, rows, 3)).toBeUndefined();
 });

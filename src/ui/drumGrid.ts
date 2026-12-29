@@ -1,4 +1,4 @@
-import { captureHits, preparePaste, readClipboard } from './hitClipboard';
+import { captureHits, isPaste, preparePaste, readClipboard } from './hitClipboard';
 import { showHitMenu, type HitAction } from './hitMenu';
 import { clipAt, draftBounds, editable, type ClipDraft, type NoteEdit } from '../domain/noteEditing';
 import { mountPopover } from './popover';
@@ -23,7 +23,7 @@ import { armLongPress, endLongPress, escapeFader, moveLongPress, velocitiesToSav
 import { mountTransformBar } from './transformBar';
 import { mountInstrumentLabels } from './instrumentLabels';
 import { visibleRows } from './rowFilter';
-import { beatX, dragDelta, followScrollLeft, hitDiamond, loopBeat, marquee, radius, rowHeight, rowY, xBeat, yRow, zoomScrollLeft, zoomScrollLeftAt, type Point } from './gridMath';
+import { beatX, dragDelta, followScrollLeft, hitDiamond, loopBeat, marquee, radius, rowHeight, rowPitches, rowY, xBeat, yRow, zoomScrollLeft, zoomScrollLeftAt, type Point } from './gridMath';
 
 type Owner = 'grid' | 'velocity' | 'slider' | 'rename';
 export type EditLock = {
@@ -127,13 +127,13 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const range = document.querySelector<HTMLSelectElement>('#clip-range')!;
 
   function startDraft(at?: number) {
-    if (blocking() || engine.pendingPlan) return;
+    if (flushRowStep() || blocking() || engine.pendingPlan) return;
     try {
       const choice = range.value;
       draft = at === undefined
         ? adapter.draftRange(choice === 'loop' || choice === 'selection' ? choice : Number(choice))
         : adapter.draftRange(1, at);
-      status.textContent = '';
+      report('');
       setTool(true);
       if (at === undefined) main.scrollLeft = Math.max(0, x(draft.startTick / ticks) - 24);
     } catch (error) {
@@ -143,7 +143,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function discardDraft() {
     draft = undefined;
-    status.textContent = '';
+    report('');
     refresh();
   }
 
@@ -182,6 +182,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   let owner: Owner | 'pending' | undefined;
   let held: { pointer: number; pitch: number } | undefined;
   let refreshPending = false;
+  let pendingTimer: number | undefined;
+  let rowStep: { hits: Hit[]; offset: number; pitches: Map<string, number>; timer: number } | undefined;
+  let committingOffset = 0;
   let frame = 0;
   let end = 0;
 
@@ -235,7 +238,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       picker.close();
       updatePicker();
       updateSource();
-      if (upload) status.textContent = added > 1 ? `Imported ${added} maps` : 'Imported ' + custom.at(-1)!.name;
+      if (upload) report(added > 1 ? `Imported ${added} maps` : 'Imported ' + custom.at(-1)!.name, true);
     } catch (error) {
       report((upload ? 'Map import failed' : 'Cannot load drum maps') + ' — ' + error);
     }
@@ -251,21 +254,24 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function updateLock() {
-    newClip.disabled = emptyClip.disabled = range.disabled = blocking() || !!engine.pendingPlan;
+    // A pending commit owns the lock immediately, including while the engine is saving.
+    const delayed = owner === 'pending' && pendingTimer !== undefined;
+    const disabled = !delayed && blocking();
+    newClip.disabled = emptyClip.disabled = range.disabled = disabled || !!engine.pendingPlan;
     cancelClip.hidden = !draft;
-    cancelClip.disabled = blocking();
-    variants(blocking());
-    mapActions.update(blocking());
-    picker.setDisabled(blocking());
-    transforms.setDisabled(!!paste || engine.saving || (!!owner && owner !== 'slider'));
-    source.disabled = blocking();
-    remap.panel.disabled = !paste && blocking();
+    cancelClip.disabled = disabled;
+    variants(disabled);
+    mapActions.update(disabled);
+    picker.setDisabled(disabled);
+    transforms.setDisabled(!delayed && (!!paste || engine.saving || (!!owner && owner !== 'slider')));
+    source.disabled = disabled;
+    remap.panel.disabled = !paste && disabled;
   }
 
   const lock: EditLock & { readonly active: boolean } = {
     get active() { return blocking(); },
     begin(source) {
-      if (blocking()) return false;
+      if (flushRowStep() || blocking()) return false;
       // Hit-test the lane against the latest viewport and selection.
       if (source === 'velocity' && frame) draw();
       owner = source;
@@ -277,14 +283,23 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
         refreshPending = false;
         queueMicrotask(() => { if (!options.signal.aborted) refresh(); });
       }
+      clearTimeout(pendingTimer);
+      pendingTimer = undefined;
       owner = undefined;
+      if (committingOffset) {
+        committingOffset = 0;
+        redraw();
+      }
       updateLock();
     },
     async commit(edit) {
-      if (blocking()) return;
+      if (flushRowStep() || blocking()) return;
       owner = 'pending';
-      updateLock();
-      status.textContent = '';
+      pendingTimer = window.setTimeout(() => {
+        pendingTimer = undefined;
+        updateLock();
+      }, 250);
+      report('');
       try {
         await edit();
       } catch (error) {
@@ -380,7 +395,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     });
 
   function selectTrack() {
-    if (blocking()) return;
+    if (flushRowStep() || blocking()) return;
     selected.clear();
     updateBar(transforms.selectTrackScope);
     draw();
@@ -402,8 +417,12 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     });
   }
 
-  function report(error: unknown) {
-    if (!options.signal.aborted) status.textContent = String(error);
+  let statusTimer: number | undefined;
+  function report(message: unknown, transient = false) {
+    if (options.signal.aborted) return;
+    clearTimeout(statusTimer);
+    status.textContent = String(message);
+    if (transient) statusTimer = window.setTimeout(() => report(''), 3000);
   }
 
   const x = (beat: number) => beatX(beat, zoom);
@@ -514,12 +533,13 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       ctx.restore();
     }
     const stems = [];
+    const rowOffset = gesture?.vertical?.offset ?? rowStep?.offset ?? committingOffset;
     for (const hit of hits) {
       const active = selected.has(hit.id);
       const start = previewBeats?.get(hit.id) ?? hit.beat;
       // Share the stem's device-pixel center even at fractional beats and scroll offsets.
       const viewportX = pixel(start + (active && gesture ? gesture.delta : 0));
-      const px = left + viewportX, py = rowY(hit.row + (active ? gesture?.vertical?.offset ?? 0 : 0));
+      const px = left + viewportX, py = rowY(hit.row + (active ? rowOffset : 0));
       if (px < left - radius || px > left + width + radius) continue;
       const velocity = velocityOf(hit);
       stems.push({ id: hit.id, velocity, active, x: viewportX });
@@ -615,38 +635,62 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   });
 
   function changeRows(offset: number, pitch?: number, anchor?: Hit) {
-    const pitches = new Map<string, number>();
-    for (const hit of hits) {
-      if (!selected.has(hit.id)) continue;
-      const target = pitch ?? rows[hit.row + offset]?.pitch;
-      if (target == null) return report('Selection would leave the visible rows');
-      pitches.set(hit.id, target);
-    }
-    const preview = anchor ?? hits.find(hit => selected.has(hit.id));
-    if (preview) editHits('Change articulation', { kind: 'articulation', pitches }, preview);
+    const group = hits.filter(hit => selected.has(hit.id));
+    const pitches = rowPitches(group, rows, offset, pitch);
+    if (pitches?.size) editHits('Change articulation', { kind: 'articulation', pitches }, anchor ?? group[0]);
   }
 
-  function command(action: HitAction) {
-    if (blocking() || engine.pendingPlan) return false;
+  function stepRows(delta: number) {
+    const group = rowStep?.hits ?? hits.filter(hit => selected.has(hit.id));
+    const offset = (rowStep?.offset ?? 0) + delta;
+    const pitches = rowPitches(group, rows, offset);
+    if (!pitches?.size) return;
+    clearTimeout(rowStep?.timer);
+    rowStep = { hits: group, offset, pitches, timer: window.setTimeout(flushRowStep, 200) };
+    redraw();
+    const anchor = group[0];
+    void previewHit(pitches.get(anchor.id)!, anchor.velocity).catch(report);
+  }
+
+  function cancelRowStep() {
+    if (!rowStep) return;
+    clearTimeout(rowStep.timer);
+    rowStep = undefined;
+    redraw();
+  }
+
+  function flushRowStep() {
+    if (!rowStep) return false;
+    const { pitches, offset } = rowStep;
+    cancelRowStep();
+    if (!offset || blocking() || engine.pendingPlan) return false;
+    // Retain the preview on transport redraws until the model refreshes.
+    committingOffset = offset;
+    editHits('Change articulation', { kind: 'articulation', pitches });
+    return true;
+  }
+
+  function command(action: HitAction, target?: number) {
+    if (flushRowStep() || blocking() || engine.pendingPlan) return;
     try {
-      if (action === 'Paste' || action === 'Paste at Next Beat' || action === 'Paste at Next Bar') {
+      if (isPaste(action)) {
         const copied = readClipboard();
-        if (!copied.length) return false;
-        paste = preparePaste(adapter, action, copied, 0, step(), getSnap(), draft);
+        if (!copied.length) return;
+        paste = preparePaste(adapter, action, copied, 0, step(), { target, snap: getSnap(), draft });
       } else {
-        if (!selected.size) return false;
+        if (!selected.size) return;
         if (action === 'Delete') {
           editHits('Delete hits', { kind: 'delete', noteIds: [...selected] });
-          return true;
+          return;
         }
         const save = action === 'Copy' || action === 'Cut';
         const capture = captureHits(adapter, selected, save);
         if (save) {
           if (action === 'Cut') editHits('Cut hits', { kind: 'delete', noteIds: capture.noteIds });
-          else report('Copied hits: ' + capture.hits.length);
-          return true;
+          else report('Copied hits: ' + capture.hits.length, true);
+          return;
         }
-        paste = preparePaste(adapter, action, capture.hits, capture.first, step(), undefined, draft);
+        paste = preparePaste(adapter, action, capture.hits, capture.first, step(), { draft });
       }
       if (paste.unmatched.length) refresh();
       else {
@@ -655,12 +699,11 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
         editHits(action, edit);
       }
     } catch (error) { report(error); }
-    return true;
   }
 
   canvas.addEventListener('contextmenu', event => {
     event.preventDefault();
-    if (blocking() || engine.pendingPlan) return;
+    if (flushRowStep() || blocking() || engine.pendingPlan) return;
     const origin = point(event);
     const anchor = hits.find(h => hitDiamond(origin, center(h)));
     if (anchor && !selected.has(anchor.id)) {
@@ -668,13 +711,19 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       updateBar();
       redraw();
     }
-    showHitMenu(event, engine.activeMap, !!selected.size, !!readClipboard().length,
+    const anchorBeat = anchor?.beat ?? Math.max(0, beat(origin.x));
+    const clipboard = readClipboard().length ? { adapter, anchorBeat, snap: getSnap() } : undefined;
+    showHitMenu(event, engine.activeMap, !!selected.size, clipboard,
       command, pitch => changeRows(0, pitch), options.signal);
   }, options);
 
   const shortcuts: Record<string, HitAction> = { c: 'Copy', x: 'Cut', v: 'Paste', d: 'Duplicate' };
   window.addEventListener('keydown', event => {
     if (event.isComposing || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+    if (event.key === 'Escape' && rowStep) {
+      event.preventDefault();
+      return cancelRowStep();
+    }
     if (event.key === 'Escape' && gesture?.vertical) {
       event.preventDefault();
       return cancel();
@@ -696,18 +745,22 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const direction = arrow === 'ArrowLeft' ? -1 : arrow === 'ArrowRight' ? 1 : 0;
     if (event.altKey && !direction) {
       if (!event.metaKey && !event.ctrlKey && selected.size && !blocking() && !engine.pendingPlan &&
-          (event.code === 'ArrowUp' || event.code === 'ArrowDown')) {
+          (arrow === 'ArrowUp' || arrow === 'ArrowDown')) {
         event.preventDefault();
-        changeRows(event.code === 'ArrowUp' ? -1 : 1);
+        stepRows(arrow === 'ArrowUp' ? -1 : 1);
       }
       return;
     }
     const key = event.key.toLowerCase();
     if (event.metaKey || event.ctrlKey) {
       const action = shortcuts[key];
-      if (action && !event.shiftKey && !event.altKey && command(action)) event.preventDefault();
+      if (action && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        return command(action);
+      }
       if (key !== 'a' || lock.active) return;
       event.preventDefault();
+      if (flushRowStep()) return;
       selected.clear();
       for (const hit of hits) selected.add(hit.id);
       updateBar(view => transforms.update(view, selected.size ? 'Selection' : undefined));
@@ -722,6 +775,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     if (direction || key === 'delete' || key === 'backspace') {
       if (!selected.size || blocking() || engine.pendingPlan) return;
       event.preventDefault();
+      if (flushRowStep()) return;
       const noteIds = [...selected];
       if (direction) {
         let deltaBeats: number;
@@ -753,6 +807,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function cancel() {
+    cancelRowStep();
     if (gesture?.vertical) {
       selected.clear();
       for (const id of gesture.before) selected.add(id);
@@ -786,6 +841,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return;
     }
     refreshPending = false;
+    committingOffset = 0;
     cancel();
     if (trackId !== adapter.trackId) {
       draft = undefined;
@@ -794,7 +850,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       choice = undefined;
       selected.clear();
       main.scrollTo(0, 0);
-      status.textContent = '';
+      report('');
     }
     if (paste && (trackId !== adapter.trackId || paste.map.id !== engine.activeMapId ||
         engine.pendingPlan || paste.playlistId !== adapter.playlistId)) paste = undefined;
@@ -932,6 +988,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }, options);
 
   canvas.addEventListener('pointerdown', event => {
+    if (flushRowStep()) return;
     if (event.button !== 0 || blocking() || engine.pendingPlan) return;
     const origin = point(event);
     const row = yRow(origin.y);
@@ -1072,12 +1129,15 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   observer.observe(main);
   const unsubscribe = adapter.subscribeView(refresh, report);
   const stopTransport = adapter.onTransportChange(transportChanged);
-  status.textContent = '';
+  report('');
   setTool(false);
   void catalog();
   return () => {
     source.hidden = emptyClip.hidden = cancelClip.hidden = true;
     tools.remove();
+    clearTimeout(rowStep?.timer);
+    clearTimeout(statusTimer);
+    clearTimeout(pendingTimer);
     controller.abort();
     unsubscribe();
     stopTransport();

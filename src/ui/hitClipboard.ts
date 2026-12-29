@@ -9,7 +9,8 @@ const key = 'drum-programmer.hit-clipboard';
 type Copied = Omit<PasteHit, 'absoluteTick' | 'exactPitch'> & {
   offset: number; barOffset: number; barIndex: number; mapId: string; trackId: string;
 };
-export type Placement = 'Paste' | 'Paste at Next Beat' | 'Paste at Next Bar' | 'Duplicate' | 'Duplicate to Next Bar';
+type PasteAction = 'Paste' | 'Paste at Next Beat' | 'Paste at Next Bar';
+export type Placement = PasteAction | 'Duplicate' | 'Duplicate to Next Bar';
 
 export function readClipboard(): Copied[] {
   try {
@@ -44,19 +45,36 @@ export function captureHits(adapter: LunaAdapter, selected: Set<string>, save: b
   return { hits, first, noteIds: source.map(n => n.id) };
 }
 
+export function isPaste(action: string): action is PasteAction {
+  return action === 'Paste' || action === 'Paste at Next Beat' || action === 'Paste at Next Bar';
+}
+
+export function pasteTargetTick(adapter: LunaAdapter, action: PasteAction, anchorBeat: number, snap?: LoopSnap) {
+  switch (action) {
+    case 'Paste': return Math.round(loopBeat(adapter.playheadBeats, snap) * beat);
+    case 'Paste at Next Beat': return adapter.nextBeatTick(anchorBeat);
+    case 'Paste at Next Bar': return adapter.barTick(adapter.barNumber(anchorBeat) + 1);
+  }
+}
+
+type PasteOptions = { target?: number; snap?: LoopSnap; draft?: ClipDraft };
+
 export function preparePaste(adapter: LunaAdapter, action: Placement, copied: Copied[], first: number,
-                             step: number, snap?: LoopSnap, draft?: ClipDraft) {
-  const { engine, clipBounds, playheadBeats } = adapter;
+                             step: number, { target, snap, draft }: PasteOptions = {}) {
+  const { engine, clipBounds } = adapter;
   const map = engine.activeMap;
-  const nextBar = action.endsWith('Next Bar');
-  const anchor = action.startsWith('Duplicate') ? first / beat : playheadBeats;
-  const bar = adapter.barNumber(anchor) + 1;
-  const span = copied.at(-1)!.offset + Math.round(step * beat);
-  const start = action === 'Duplicate' ? first + Math.max(1, Math.ceil(span / beat)) * beat
-    : action === 'Paste at Next Beat' ? (Math.floor(anchor) + 1) * beat
-    : Math.round(loopBeat(anchor, nextBar ? undefined : snap) * beat);
+  let position: (hit: Copied) => number;
+  if (action === 'Duplicate to Next Bar') {
+    const bar = adapter.barNumber(first / beat) + 1;
+    position = h => adapter.barTick(bar + h.barIndex) + h.barOffset;
+  } else {
+    const span = copied.at(-1)!.offset + Math.round(step * beat);
+    const start = action === 'Duplicate' ? first + Math.max(1, Math.ceil(span / beat)) * beat
+      : target ?? pasteTargetTick(adapter, action, adapter.playheadBeats, snap);
+    position = h => start + h.offset;
+  }
   const hits: PasteHit[] = copied.map(h => ({
-    absoluteTick: nextBar ? adapter.barTick(bar + h.barIndex) + h.barOffset : start + h.offset,
+    absoluteTick: position(h),
     durationBeats: h.durationBeats, channel: h.channel, velocity: h.velocity,
     pitch: h.pitch, articulationId: h.articulationId, userMuted: h.userMuted,
   }));
