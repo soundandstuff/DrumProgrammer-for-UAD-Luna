@@ -1,3 +1,4 @@
+import { clipAt, editable, type NoteEdit } from '../domain/noteEditing';
 import { mountPopover } from './popover';
 import { mountMapActions } from './mapActions';
 import { mountVariantsBar } from './variantsBar';
@@ -13,14 +14,14 @@ import { populateSourceMapPicker } from './mapPicker';
 import { mountRemapPanel } from './remapPanel';
 import { gridBeats, type GridDivision, type GridModifier, type RenderedNote } from '../domain/transform';
 import type { LunaAdapter } from '../luna/lunaAdapter';
-import { velocityColor } from './velocityMath';
+import { shiftedVelocity, velocityColor } from './velocityMath';
 import { mountVelocityLane } from './velocityLane';
 import { openVelocityFader } from './inlineVelocityFader';
 import { armLongPress, endLongPress, escapeFader, moveLongPress, velocitiesToSave, selectOnClick, selectOnPointerDown } from './longPressVelocity';
 import { mountTransformBar } from './transformBar';
 import { mountInstrumentLabels } from './instrumentLabels';
 import { visibleRows } from './rowFilter';
-import { beatX, dragDelta, followScrollLeft, hitDiamond, marquee, radius, rowHeight, rowY, xBeat, yRow, zoomScrollLeft, zoomScrollLeftAt, type Point } from './gridMath';
+import { beatX, dragDelta, followScrollLeft, hitDiamond, loopBeat, marquee, radius, rowHeight, rowY, xBeat, yRow, zoomScrollLeft, zoomScrollLeftAt, type Point } from './gridMath';
 
 type Owner = 'grid' | 'velocity' | 'slider' | 'rename';
 export type EditLock = {
@@ -35,6 +36,10 @@ type Gesture = {
   origin: Point;
   before: Set<string>;
   anchor?: Hit;
+  paint?: {
+    row: number; first: number; step: number; direction?: 'horizontal' | 'vertical';
+    edit: Extract<NoteEdit, { kind: 'insert' }>;
+  };
   press?: { timer: number; x: number; y: number };
   fader?: ReturnType<typeof openVelocityFader>;
   earliest: number;
@@ -109,6 +114,33 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const selected = new Set<string>();
   let trackId: string | undefined;
   let hits: Hit[] = [];
+  let rows: ReturnType<typeof visibleRows> = [];
+  let drawing = false;
+  const selectTool = document.getElementById('select-tool')!;
+  const drawTool = document.getElementById('draw-tool')!;
+  const velocity = input('draw-velocity');
+  const velocityKey = 'drum-programmer.draw-velocity';
+  const drawVelocity = () => shiftedVelocity(Math.round(Number(velocity.value || 100)), 0);
+  try { velocity.value = localStorage.getItem(velocityKey) ?? '100'; } catch {}
+  velocity.value = String(drawVelocity());
+  velocity.addEventListener('change', () => {
+    velocity.value = String(drawVelocity());
+    try { localStorage.setItem(velocityKey, velocity.value); } catch {}
+  }, options);
+  velocity.addEventListener('keydown', event => {
+    if (event.key === 'Enter') velocity.blur();
+  }, options);
+
+  function setTool(drawMode: boolean) {
+    if (owner || engine.saving) return;
+    drawing = drawMode;
+    selectTool.setAttribute('aria-pressed', String(!drawing));
+    drawTool.setAttribute('aria-pressed', String(drawing));
+    canvas.style.cursor = drawing ? 'crosshair' : '';
+    refresh();
+  }
+  selectTool.addEventListener('click', () => setTool(false), options);
+  drawTool.addEventListener('click', () => setTool(true), options);
   let previewBeats: Map<string, number> | undefined;
   let previewVelocities: Map<string, number> | undefined;
   const velocityOf = (hit: Hit) => previewVelocities?.get(hit.id) ?? hit.velocity;
@@ -335,9 +367,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   let viewportLeft = 0;
   const pixel = (beats: number) => Math.round((x(beats) - viewportLeft) * devicePixelRatio) / devicePixelRatio;
+  const step = () => gridBeats(division.value as GridDivision, modifier.value as GridModifier);
   function getSnap() {
     if (!input('snap').checked) return;
-    return { step: gridBeats(division.value as GridDivision, modifier.value as GridModifier), lines };
+    return { step: step(), lines };
   }
 
   const guide = mountGuide(adapter, draw, resize, options.signal);
@@ -447,6 +480,17 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
         ctx.lineWidth = 1;
       }
     }
+    if (gesture?.paint) {
+      const { row, edit } = gesture.paint;
+      ctx.fillStyle = velocityColor(edit.velocity);
+      for (const at of edit.beats) {
+        ctx.save();
+        ctx.translate(left + pixel(at), rowY(row));
+        ctx.rotate(Math.PI / 4);
+        ctx.fillRect(-5, -5, 10, 10);
+        ctx.restore();
+      }
+    }
     velocityLane.draw(width, stems, selected.size > 0);
     if (gesture?.fader && gesture.anchor) {
       gesture.fader.position(canvas.getBoundingClientRect(), {
@@ -510,11 +554,14 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   });
 
   window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && escapeFader(gesture)) {
+    if (event.key === 'Escape' && (gesture?.paint || escapeFader(gesture))) {
       event.preventDefault();
       return cancel();
     }
-    if (event.altKey || event.isComposing || event.defaultPrevented) return;
+    if (event.isComposing || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+    const arrow = event.code || event.key;
+    const direction = arrow === 'ArrowLeft' ? -1 : arrow === 'ArrowRight' ? 1 : 0;
+    if (event.altKey && !direction) return;
     for (const target of [event.target, document.activeElement]) {
       if (target instanceof HTMLElement && (target.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=range]), textarea, select') || target.isContentEditable)) return;
     }
@@ -526,6 +573,21 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       for (const hit of hits) selected.add(hit.id);
       updateBar(view => transforms.update(view, selected.size ? 'Selection' : undefined));
       draw();
+      return;
+    }
+    if (key === 'd' || key === 'v') {
+      event.preventDefault();
+      if (!event.repeat) setTool(key === 'd');
+      return;
+    }
+    if (direction || key === 'delete' || key === 'backspace') {
+      if (!selected.size) return;
+      event.preventDefault();
+      const noteIds = [...selected];
+      if (direction) {
+        const deltaBeats = direction * (event.altKey ? adapter.bpm / 6000 : step());
+        editHits('Nudge hits', { kind: 'nudge', noteIds, deltaBeats });
+      } else editHits('Delete hits', { kind: 'delete', noteIds });
       return;
     }
     if (key !== 't' && key !== 'z') return;
@@ -595,17 +657,18 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const notes = trackId ? adapter.engine.getRenderedNotes() : [];
     pitches = engine.sourceMapConfirmed ? [] : notes.map(n => n.pitch);
     updateSource();
-    const rows = trackId ? visibleRows(map, notes, input('unmapped').checked, input('unused').checked) : [];
+    const bounds = adapter.clipBounds;
+    const available = notes.filter(n => editable(n, bounds));
+    rows = trackId ? visibleRows(map, available, input('unmapped').checked, !drawing && input('unused').checked) : [];
     const indices = new Map(rows.map(({ pitch }, i) => [pitch, i]));
     updateLabels(trackId, rows);
-    const offsets = adapter.clipOffsets;
     hits = [];
     end = 0;
+    for (const clip of bounds.values()) end = Math.max(end, clip.absoluteStart + clip.lengthBeats);
     const visible = new Set<string>();
-    for (const { id, pitch, clipId, startBeats, velocity } of notes) {
+    for (const { id, pitch, clipId, startBeats, velocity } of available) {
       const row = indices.get(pitch);
-      const beat = offsets.get(clipId)! + startBeats;
-      end = Math.max(end, beat);
+      const beat = bounds.get(clipId)!.absoluteStart + startBeats;
       if (row === undefined) continue;
       hits.push({ id, clipId, row, beat, start: startBeats, velocity });
       visible.add(id);
@@ -647,16 +710,77 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     }, options);
   }
 
-  function point(event: PointerEvent) {
+  function editHits(label: string, edit: NoteEdit) {
+    void lock.commit(async () => {
+      const result = await engine.applyNoteEdit(label, edit, adapter.clipBounds);
+      if (result.skipped) report('Skipped hidden or unavailable hits: ' + result.skipped);
+      if (!result.selected || options.signal.aborted) return;
+      const ids = new Set(result.selected);
+      selected.clear();
+      for (const hit of hits) if (ids.has(hit.id)) selected.add(hit.id);
+      updateBar(view => transforms.update(view, selected.size ? 'Selection' : undefined));
+      redraw();
+    });
+  }
+
+  async function previewHit(pitch: number, value: number) {
+    await adapter.audition(pitch, value, true);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await adapter.audition(pitch, value, false);
+  }
+
+  function startPaint(origin: Point, event: MouseEvent) {
+    const row = yRow(origin.y);
+    if (!rows[row] || engine.pendingPlan) return;
+    const pitch = rows[row].pitch;
+    const snap = event.metaKey || event.ctrlKey ? undefined : getSnap();
+    const at = beat(origin.x);
+    const bounds = adapter.clipBounds;
+    const clip = clipAt(bounds, at);
+    if (!clip) {
+      report('No MIDI clip at this position');
+      return;
+    }
+    const first = snap ? loopBeat(at, {
+      ...snap, lines: (from, to) => lines(from, to).filter(line => clipAt(bounds, line)?.id === clip.id),
+    }) : at;
+    const edit = {
+      kind: 'insert' as const, beats: [first], pitch, velocity: drawVelocity(), durationBeats: snap?.step ?? 0.25,
+    };
+    void previewHit(pitch, edit.velocity).catch(report);
+    return { row, first, step: step(), edit };
+  }
+
+  function point(event: MouseEvent) {
     const rect = canvas.getBoundingClientRect();
     return { x: event.clientX - rect.left + main.scrollLeft, y: event.clientY - rect.top + main.scrollTop };
   }
+
+  canvas.addEventListener('dblclick', event => {
+    if (event.button || drawing || event.altKey || blocking()) return;
+    const origin = point(event);
+    if (hits.some(hit => hitDiamond(origin, center(hit)))) return;
+    const paint = startPaint(origin, event);
+    if (paint) editHits('Draw hit', paint.edit);
+  }, options);
 
   canvas.addEventListener('pointerdown', event => {
     if (event.button !== 0 || !lock.begin('grid')) return;
     const origin = point(event);
     const row = yRow(origin.y);
     const anchor = hits.find(hit => hit.row === row && hitDiamond(origin, center(hit)));
+    if (anchor && (drawing || event.altKey)) {
+      lock.end();
+      editHits('Delete hit', { kind: 'delete', noteIds: [anchor.id] });
+      return;
+    }
+    if (drawing) {
+      const paint = startPaint(origin, event);
+      if (!paint) return lock.end();
+      try { canvas.setPointerCapture(event.pointerId); } catch {}
+      gesture = { pointer: event.pointerId, origin, paint, earliest: 0, before: new Set(selected), delta: 0 };
+      return redraw();
+    }
     if (!selectOnPointerDown(selected, anchor?.id, event.shiftKey)) {
       lock.end();
       updateBar();
@@ -690,7 +814,20 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return;
     }
     const p = point(event);
-    const { anchor, origin, earliest, before } = gesture;
+    const { anchor, origin, earliest, before, paint } = gesture;
+    if (paint) {
+      const dx = p.x - origin.x, dy = p.y - origin.y;
+      if (!paint.direction && Math.max(Math.abs(dx), Math.abs(dy)) >= 4)
+        paint.direction = Math.abs(dx) >= Math.abs(dy) ? 'horizontal' : 'vertical';
+      if (paint.direction === 'vertical') paint.edit.velocity = shiftedVelocity(drawVelocity(), -Math.round(dy));
+      if (paint.direction === 'horizontal') {
+        const count = Math.round((beat(p.x) - paint.first) / paint.step);
+        const bounds = adapter.clipBounds;
+        paint.edit.beats = Array.from({ length: Math.abs(count) + 1 },
+          (_, i) => paint.first + Math.sign(count) * i * paint.step).filter(at => clipAt(bounds, at));
+      }
+      return redraw();
+    }
     if (anchor) {
       const dx = p.x - origin.x;
       const delta = dx / zoom;
@@ -719,7 +856,12 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return;
     }
     move(event);
-    const { delta, anchor } = gesture;
+    const { delta, anchor, paint } = gesture;
+    if (paint) {
+      finishGridGesture();
+      editHits('Draw hits', paint.edit);
+      return;
+    }
     selectOnClick(selected, anchor?.id, event.shiftKey, delta);
     finishGridGesture();
     if (delta) lock.commit(() => adapter.engine.moveNotes([...selected], delta));
@@ -750,7 +892,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const unsubscribe = adapter.subscribeView(refresh, report);
   const stopTransport = adapter.onTransportChange(transportChanged);
   status.textContent = '';
-  refresh();
+  setTool(false);
   void catalog();
   return () => {
     source.hidden = true;

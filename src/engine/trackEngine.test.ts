@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { LUNA_TICKS_PER_BEAT as beat } from '../domain/transform';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { TrackEngine } from './trackEngine';
 
@@ -223,4 +224,55 @@ it('previews scoped humanize over manual velocities without saving or changing t
   expect(commit).not.toHaveBeenCalled();
   await engine.setHumanize(config, scope);
   expect(engine.getRenderedNotes().map(n => n.velocity)).toEqual(preview);
+});
+
+const bounds = new Map([['c', { id: 'c', absoluteStart: 4, lengthBeats: 2, layer: 0, active: true }]]);
+const draw = { kind: 'insert' as const, pitch: 36, beats: [4.5], durationBeats: 0.25, velocity: 100 };
+
+it('keeps compression stable through drawing and selection pruning until Humanize is reapplied', async () => {
+  const engine = new TrackEngine();
+  engine.loadFromClips('kit', [40, 80].map((velocity, i) => ({
+    id: String(i), clipId: 'c', pitch: 42, channel: 1, muted: false, startBeats: i, durationBeats: 0.1, velocity,
+  })), getBuiltInMap('gm')!);
+  const humanize = { seed: 3, maxVelocityChange: -30, maxOffsetBeats: 0 };
+  await engine.setHumanize(humanize);
+  await engine.setQuantize({ gridBeats: 1, strength: 1, swing: 0 }, { kind: 'selection', noteIds: ['0'] });
+  await engine.applyNoteEdit('Draw', draw, bounds);
+  expect(engine.getRenderedNotes().map(n => n.velocity)).toEqual([60, 60, 100]);
+  await engine.applyNoteEdit('Delete', { kind: 'delete', noteIds: ['0'] }, bounds);
+  expect(engine.transforms).toMatchObject([{ meanVelocity: 60 }]);
+  expect(engine.getRenderedNotes().map(n => n.velocity)).toEqual([60, 100]);
+  await engine.setHumanize(humanize);
+  expect(engine.getRenderedNotes().map(n => n.velocity)).toEqual([90, 90]);
+});
+
+it('limits group nudge to visible starts and rejects collisions before committing', async () => {
+  const engine = new TrackEngine();
+  const rows = [-1, 0.2, 1.2, 2, 1.5].map((startBeats, i) => ({
+    id: String(i), clipId: 'c', pitch: 36, channel: 9, muted: false, startBeats, durationBeats: 0.1, velocity: 80,
+  }));
+  engine.loadFromClips('kit', rows, getBuiltInMap('gm')!);
+  const nudge = (deltaBeats: number) => engine.applyNoteEdit('Nudge', {
+    kind: 'nudge', noteIds: ['0', '1', '2', '3'], deltaBeats,
+  }, bounds);
+  await expect(nudge(0.3)).rejects.toThrow('overlap');
+  await nudge(-1);
+  expect(engine.getRenderedNotes().map(n => n.startBeats)).toEqual([-1, 0, 1, 2, 1.5]);
+  await nudge(2);
+  expect(engine.getRenderedNotes().map(n => n.tick)).toEqual([-beat, beat - 1, 2 * beat - 1, 2 * beat, 1.5 * beat]);
+});
+
+it('preserves a drawn alternative pitch through a map copy and releases it on switch', async () => {
+  const engine = new TrackEngine();
+  const gm = getBuiltInMap('gm')!;
+  engine.loadFromClips('kit', [], gm);
+  const kick = gm.entries.find(e => e.midi === 36)!;
+  const map = { ...gm, id: 'kit', entries: [kick, { ...kick, midi: 37, alternative: true }] };
+  await engine.requestMapSwitch(map);
+  await engine.applyNoteEdit('Draw', { ...draw, pitch: 37 }, bounds);
+  await engine.adoptMapCopy({ ...map, id: 'copy' });
+  expect(engine.getRenderedNotes()[0]).toMatchObject({ pitch: 37, exactPitch: 37, channel: 0 });
+  await engine.requestMapSwitch(gm);
+  expect(engine.document.notes[0].exactPitch).toBeUndefined();
+  expect(engine.getRenderedNotes()[0].pitch).not.toBe(37);
 });

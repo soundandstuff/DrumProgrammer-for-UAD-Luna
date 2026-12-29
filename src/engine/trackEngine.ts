@@ -1,3 +1,4 @@
+import { editable, editTransforms, planInsert, planNudge, type Bounds, type NoteEdit } from '../domain/noteEditing';
 import { getBuiltInMap } from '../domain/builtInMaps';
 import { applyRemapDecisions, canonicalizeNotes, type RawNote } from '../domain/remapper';
 import { applyScopedTransforms, LUNA_TICKS_PER_BEAT, scopeMatcher, type RenderedNote } from '../domain/transform';
@@ -32,8 +33,8 @@ export function render(doc: Document) {
   const pitches = new Map(plan?.assignments.map(a => [a.noteId, a.midi]));
   const muted = new Set(plan?.mutedNoteIds);
   return notes.map((note, i) => ({
-    ...note, pitch: note.pinnedPitch ?? pitches.get(note.id) ?? note.originalMidi,
-    muted: doc.notes[i].userMuted || muted.has(note.id),
+    ...note, pitch: note.pinnedPitch ?? note.exactPitch ?? pitches.get(note.id) ?? note.originalMidi,
+    muted: doc.notes[i].userMuted || (note.exactPitch == null && muted.has(note.id)),
   }));
 }
 
@@ -80,6 +81,7 @@ export class TrackEngine {
       if (row.pitch === last.pitch) {
         note.articulationId = base.articulationId;
         note.originalMidi = base.originalMidi;
+        if (base.exactPitch != null) note.exactPitch = base.exactPitch;
       }
       const moved = Math.round(row.startBeats * LUNA_TICKS_PER_BEAT) !== last.tick;
       const velocityChanged = row.velocity !== last.velocity;
@@ -132,10 +134,10 @@ export class TrackEngine {
     // A display-only edit must never reconcile or rewrite MIDI.
     let rendered = displayOnly ? null : render(next);
     if (rendered?.some(n => !n.durationBeats)) {
-      const current = render(this.doc);
+      const current = new Map(render(this.doc).map(note => [note.id, note]));
       next.notes = next.notes.slice();
       for (const [i, after] of rendered.entries()) {
-        const before = current[i];
+        const before = current.get(after.id)!;
         if (after.durationBeats || (before.startBeats === after.startBeats && before.pitch === after.pitch)) continue;
         next.notes[i] = {
           ...next.notes[i], baseStartBeats: before.startBeats, manualTiming: true, pinnedPitch: before.pitch,
@@ -153,6 +155,47 @@ export class TrackEngine {
       this.busy = false;
       this.notify();
     }
+  }
+
+  async applyNoteEdit(label: string, edit: NoteEdit, bounds: Bounds) {
+    if (this.pending) throw new Error('Finish the map switch first');
+    const rendered = this.getRenderedNotes();
+    if (edit.kind === 'insert') {
+      const { added, existing, channel, velocity } = planInsert(edit, rendered, bounds);
+      const articulationId = this.doc.map.entries.find(e => e.midi === edit.pitch)?.articulationId ?? null;
+      const fresh: Document['notes'] = added.map(hit => ({
+        ...hit, id: crypto.randomUUID(), originalMidi: edit.pitch, articulationId, channel,
+        baseVelocity: velocity, manualTiming: true, manualVelocity: true, userMuted: false,
+      }));
+      if (fresh.length) {
+        if (this.doc.targetMapId) {
+          // A stroke shares one row and channel, so every hit has the same remap decision.
+          const [output] = render({ ...this.doc, notes: [fresh[0]], transforms: [] });
+          if (output.pitch !== edit.pitch || output.muted || articulationId === null) {
+            for (const note of fresh) note.exactPitch = edit.pitch;
+          }
+        }
+        await this.edit(label, {
+          notes: [...this.doc.notes, ...fresh], transforms: editTransforms(this.doc),
+          ...(!this.doc.notes.length && { sourceMapConfirmed: true }),
+        });
+      }
+      return { selected: [...existing, ...fresh.map(n => n.id)], skipped: 0 };
+    }
+
+    const requested = new Set(edit.noteIds);
+    const ids = new Set(rendered.filter(n => requested.has(n.id) && editable(n, bounds)).map(n => n.id));
+    const skipped = requested.size - ids.size;
+    if (ids.size && edit.kind === 'delete') {
+      await this.edit(label, {
+        notes: this.doc.notes.filter(n => !ids.has(n.id)), transforms: editTransforms(this.doc, ids),
+      });
+    } else if (ids.size && edit.kind === 'nudge') {
+      const starts = planNudge(rendered, ids, edit.deltaBeats, bounds);
+      if (starts.size) await this.edit(label, { notes: this.doc.notes.map(n => starts.has(n.id)
+        ? { ...n, baseStartBeats: starts.get(n.id)!, manualTiming: true } : n) });
+    }
+    return { skipped };
   }
 
   moveNotes(noteIds: string[], deltaBeats: number) {
@@ -236,9 +279,14 @@ export class TrackEngine {
     return this.edit('Copy map', { map, ...(this.doc.targetMapId && { targetMapId: map.id }) }, true);
   }
 
+  private switchMap(map: DrumMap, decisions = this.doc.decisions) {
+    const notes = this.doc.notes.map(({ exactPitch, ...note }) => note);
+    return this.edit('Switch map', { notes, map, targetMapId: map.id, decisions, sourceMapConfirmed: true });
+  }
+
   async requestMapSwitch(map: DrumMap) {
     const groups = this.preview(map);
-    if (!groups.length) await this.edit('Switch map', { map, targetMapId: map.id, sourceMapConfirmed: true });
+    if (!groups.length) await this.switchMap(map);
     return groups;
   }
 
@@ -250,7 +298,7 @@ export class TrackEngine {
     const plan = applyRemapDecisions(this.doc.notes, map, all);
     if (plan.unmatched.length) return this.showPlan(map, all, plan);
     // Keep the original unresolved rows available until Apply succeeds.
-    await this.edit('Switch map', { map, targetMapId: map.id, decisions: all, sourceMapConfirmed: true });
+    await this.switchMap(map, all);
     return [];
   }
 }

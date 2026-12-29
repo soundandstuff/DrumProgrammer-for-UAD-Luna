@@ -2,6 +2,19 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **Draw Hits** with a double-click in Select or paint a sequence in Draw.
+- **Delete Hits** with Backspace, Delete or a click in Draw.
+- **Precision Nudge** moves selected hits by one grid step or 10 ms.
+
+### Fixed
+
+- The grid excludes incomplete notes and hits outside trimmed clip boundaries
+  from display and selection.
+
 ## [0.4.1] - 2026-12-28
 
 ### Added

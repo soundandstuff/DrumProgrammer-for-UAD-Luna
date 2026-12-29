@@ -27,6 +27,7 @@ export interface CanonicalNote {
   durationBeats: number;
   baseVelocity: number;
   manualTiming?: boolean;
+  exactPitch?: number;
   pinnedPitch?: number;
   manualVelocity?: boolean;
 }
@@ -80,6 +81,7 @@ export interface TrackDocument {
   notes: CanonicalNote[];
   transforms: {
     scope: TransformScope;
+    meanVelocity?: number;
     quantize: QuantizeConfig | null;
     humanize: HumanizeConfig | null;
   }[];

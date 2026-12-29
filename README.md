@@ -99,6 +99,22 @@ the grabbed hit to the chosen division and modifier. Turn it off for free moves.
 The group stops when any hit reaches its clip start. Wait for LUNA to finish
 each move before dragging again. Use LUNA undo to revert.
 
+## Draw, delete and nudge hits
+
+- **Select (V)** is the default. Double-click empty space on a row to add a hit
+  inside an existing MIDI clip on the active playlist.
+- **Draw (D)** temporarily shows all mapped rows. Click to add a hit or drag
+  horizontally to paint a row at grid intervals. Release to save the sequence
+  as one edit or press **Escape** to cancel. Turn off **Snap** or hold
+  **Cmd/Ctrl** for free placement.
+- Set **Vel** in the toolbar from 1 to 127 (default 100). Drag vertically
+  when drawing a single hit to adjust its velocity.
+- Click a hit in **Draw** or **Option/Alt-click** in either tool to erase it.
+  **Backspace** or **Delete** removes the selected hits and keeps the clip.
+- **Left/Right** moves the selection by one grid step, including triplet or
+  dotted timing. **Option/Alt+Left/Right** moves it by 10 ms, even with Snap
+  off. The group stops together at clip boundaries.
+
 ## Switching drum maps
 
 Open **Drum Map** in the toolbar and hover over or click a library to see
