@@ -690,3 +690,39 @@ it.each(['keep', 'redirect', 'mute'] as const)('remaps notes before a trimmed cl
   expect(midi.notes.items.some(n => n.startTick === Math.round((hidden.startBeats + 0.125) * Luna.TICKS_PER_BEAT)
     && n.pitch === hidden.pitch)).toBe(true);
 });
+
+it('paints once, selects collisions and deletes visible hits without losing split or incomplete notes', async () => {
+  const { adapter, engine, mock, midi, clip } = await setup([36], true, undefined, [36]);
+  const bounds = adapter.clipBounds;
+  const { absoluteStart, lengthBeats } = bounds.get(clip.id)!;
+  const beats = [0.3, 0.5, 0.5, lengthBeats - 0.125].map(b => absoluteStart + b);
+  mock.transactions.length = 0;
+  const edit = { kind: 'insert' as const, beats, pitch: 36, velocity: 102, durationBeats: 0.25 };
+  const result = await engine.applyNoteEdit('Paint', edit, bounds);
+  expect(result.selected).toHaveLength(3);
+  expect(engine.getRenderedNotes().at(-1)).toMatchObject({
+    durationBeats: 0.125, channel: 9, velocity: 102, manualTiming: true, manualVelocity: true,
+  });
+  await engine.applyNoteEdit('Repeat', edit, bounds);
+  expect(mock.transactions).toEqual(['begin', 'commit']);
+  const noteIds = engine.document.notes.map(n => n.id);
+  const deleted = await engine.applyNoteEdit('Erase', { kind: 'delete', noteIds }, bounds);
+  expect(deleted.skipped).toBe(2);
+  expect(midi.notes.items.map(n => n.startTick).sort((a, b) => a - b))
+    .toEqual([-0.5 * Luna.TICKS_PER_BEAT, 2 * Luna.TICKS_PER_BEAT]);
+  expect(mock.transactions).toEqual(['begin', 'commit', 'begin', 'commit']);
+});
+
+it('calculates timed nudges through the tempo map at the selected position', async () => {
+  const { adapter, session } = await setup();
+  const beat = Luna.TICKS_PER_BEAT;
+  expect(adapter.timedNudge(1, 1)).toBeCloseTo(0.02, 8);
+  await session.musical.setTempo(60, 2 * beat);
+  await session.client.settled();
+  const timeline = session.musical.timeline;
+  await vi.waitFor(() => expect(timeline.tempoAt(2 * beat)).toBe(60));
+  expect(adapter.bpm).toBe(120);
+  expect(adapter.timedNudge(3, 1)).toBeCloseTo(0.01, 8);
+  expect(adapter.timedNudge(2, -1)).toBeCloseTo(-0.02, 8);
+  expect(adapter.timedNudge(1.99, 1)).toBeCloseTo(0.015, 8);
+});

@@ -80,8 +80,8 @@ export function scopeMatcher(scope: TransformScope): (note: CanonicalNote) => bo
 
 type PreparedHumanize = HumanizeConfig & { meanVelocity: number };
 
-function prepareTransform(
-  { scope, quantize, humanize }: TrackDocument['transforms'][number],
+export function prepareTransform(
+  { scope, quantize, humanize, meanVelocity: stored }: TrackDocument['transforms'][number],
   notes: readonly CanonicalNote[],
 ) {
   const matches = scopeMatcher(scope);
@@ -97,8 +97,8 @@ function prepareTransform(
     checkAmount('maxOffsetBeats', humanize.maxOffsetBeats);
     if (!Number.isFinite(humanize.maxVelocityChange)) throw new RangeError('Invalid maxVelocityChange');
   }
-  let meanVelocity = 0;
-  if (humanize && humanize.maxVelocityChange < 0) {
+  let meanVelocity = stored ?? 0;
+  if (stored === undefined && humanize && humanize.maxVelocityChange < 0) {
     let sum = 0, count = 0;
     for (const note of notes) {
       if (!matches(note)) continue;

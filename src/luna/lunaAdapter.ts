@@ -159,6 +159,18 @@ export class LunaAdapter {
   get trackId() { return this.track === this.session.focusedTrack.value ? this.track?.id : undefined; }
   get sourceHint() { return detectBuiltInMapForPlugin(this.plugin ?? '')?.id; }
   get trackName() { return this.track?.name.value; }
+  get clipBounds() {
+    const active = this.track && this.session.playlistFor(this.track);
+    const playing = new Set(active?.clips.items);
+    return new Map(this.clips.map(c => {
+      const start = c.start.value ?? 0;
+      return [c.id, {
+        id: c.id, absoluteStart: start / beat, lengthBeats: ((c.stop.value ?? start) - start) / beat,
+        layer: c.layer.value ?? 0, active: playing.has(c),
+      }];
+    }));
+  }
+
   get clipOffsets() { return new Map(this.clips.map(c => [c.id, (c.start.value ?? 0) / beat])); }
   get playheadBeats() { return this.session.transport.tick / beat; }
   get isPlaying() { return this.session.transport.playing.value === true; }
@@ -446,6 +458,20 @@ export class LunaAdapter {
     }
   }
 
+  timedNudge(position: number, direction: number): number {
+    try {
+      const timeline = this.session.musical.timeline;
+      if (timeline.tempoLoaded) {
+        const tick = Math.round(position * beat);
+        const delta = (timeline.tickAtSeconds(timeline.seconds(tick) + direction * 0.01) - tick) / beat;
+        if (Number.isFinite(delta)) return delta;
+      }
+    } catch {
+      // Use the same fallback as when the tempo map is unavailable.
+    }
+    return direction * this.bpm / 6000;
+  }
+
   get timeSignature() {
     return this.session.transport.timeSignature.value ?? { numerator: 4, denominator: 4 };
   }
@@ -598,7 +624,8 @@ export class LunaAdapter {
       return;
     }
     const refresh = () => this.refreshView?.();
-    this.stops.push(track.name.onChange(refresh), ...clips.map(c => c.start.onChange(refresh)),
+    this.stops.push(track.name.onChange(refresh), track.playlistUid.onChange(refresh),
+      ...clips.flatMap(c => [c.start.onChange(refresh), c.stop.onChange(refresh)]),
       state.onChange(this.changed),
       track.effects.onAnyChange(this.changed, { props: ['pluginName'] }));
     for (const lane of lanes) this.stops.push(lane.clips.onAnyChange(this.changed, { props: ['clipType'] }));
