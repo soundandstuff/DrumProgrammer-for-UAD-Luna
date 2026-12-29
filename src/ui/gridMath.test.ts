@@ -118,10 +118,9 @@ it('latches the dominant pixel direction until Shift is released and breaks ties
   expect(dragAxis(1, 30, true, released)).toBe('vertical');
 });
 
-it('keeps the last valid row offset when either end of a group leaves the grid', () => {
-  const group = [{ row: 1 }, { row: 3 }];
-  const last = dragRowOffset(group, 5, 1, 0);
-  expect(last).toBe(1);
-  expect(dragRowOffset(group, 5, 2, last)).toBe(last);
-  expect(dragRowOffset(group, 5, -2, last)).toBe(last);
+it('clamps direct jumps past either visible edge and preserves offsets within range', () => {
+  const group = [{ row: 3 }, { row: 1 }];
+  expect(dragRowOffset(group, 6, -10)).toBe(-1);
+  expect(dragRowOffset(group, 6, 10)).toBe(2);
+  expect(dragRowOffset(group, 6, 1)).toBe(1);
 });

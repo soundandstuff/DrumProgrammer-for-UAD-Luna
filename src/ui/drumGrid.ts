@@ -1203,7 +1203,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
     const offset = yRow(p.y) - anchor.row;
     drag.offset = drag.axis === 'horizontal' || (copy && lockCopyLane.checked)
-      ? 0 : dragRowOffset(group, rows.length, offset, drag.offset);
+      ? 0 : dragRowOffset(group, rows.length, offset);
 
     if (drag.axis === 'vertical' || Math.abs(dx) < 3 || (!drag.moved && (copy || drag.shiftClick))) {
       state.delta = 0;

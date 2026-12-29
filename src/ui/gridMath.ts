@@ -78,8 +78,13 @@ export function dragAxis(dx: number, dy: number, shift: boolean, latched?: DragA
   return Math.abs(dx) >= Math.abs(dy) ? 'horizontal' : 'vertical';
 }
 
-export function dragRowOffset(group: readonly { row: number }[], rowCount: number, offset: number, last: number) {
-  return group.every(hit => hit.row + offset >= 0 && hit.row + offset < rowCount) ? offset : last;
+export function dragRowOffset(group: readonly { row: number }[], rowCount: number, offset: number) {
+  let minRow = Infinity, maxRow = -Infinity;
+  for (const { row } of group) {
+    minRow = Math.min(minRow, row);
+    maxRow = Math.max(maxRow, row);
+  }
+  return Math.max(-minRow, Math.min(rowCount - 1 - maxRow, offset));
 }
 
 // Snap only the grabbed hit in session time. Clip boundaries constrain the whole group.
