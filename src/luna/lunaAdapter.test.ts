@@ -1,3 +1,4 @@
+import { captureHits, preparePaste, readClipboard } from '../ui/hitClipboard';
 import { Luna } from '@uaudio/luna-builder-sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { getBuiltInMap } from '../domain/builtInMaps';
@@ -18,7 +19,7 @@ async function setup(pitches = [42, 120], incomplete = false, options?: { settle
   await lane.clips.load();
   const clip = lane.clips.items[0];
   await clip.addNotes(pitches.map((pitch, i) => ({
-    pitch, tick: Luna.TICKS_PER_BEAT * (i + 0.3), lengthTicks: 1000, velocity: 83, channel: 9,
+    pitch, tick: Math.round(Luna.TICKS_PER_BEAT * (i + 0.3)), lengthTicks: 1000, velocity: 83, channel: 9,
   })));
   await clip.midi.ready();
   if (hidden.length) {
@@ -791,4 +792,87 @@ it('recovers the seed clip if createNotes rejects after writing', async () => {
   await expect(engine.applyNoteEdit('Draw', { ...stroke, draft, beats: [101] }, adapter.clipBounds))
     .rejects.toThrow(/Selection timeout/);
   expect(lane.clips.items.map(c => c.id)).toEqual([clip.id]);
+});
+
+it('cuts only after saving audible hits and pastes at the playhead without disturbing other hits', async () => {
+  const { adapter, engine, midi } = await setup([36, 38, 42], false, undefined, [35]);
+  let saved = '';
+  const setItem = vi.fn((_key: string, value: string) => { saved = value; });
+  vi.stubGlobal('localStorage', { setItem, getItem: () => saved });
+  const [kick, snare] = engine.getRenderedNotes().filter(n => n.tick >= 0);
+  await engine.setVelocities([{ id: kick.id, velocity: 45 }]);
+  await engine.setQuantize({ gridBeats: 0.5, strength: 1, swing: 0 });
+  await engine.setHumanize({ seed: 1, maxOffsetBeats: 0.01, maxVelocityChange: -30 });
+  const before = engine.getRenderedNotes();
+  const hidden = before.find(n => n.tick < 0)!;
+  const selected = new Set([kick.id, snare.id, hidden.id]);
+  const cut = () => engine.applyNoteEdit('Cut', {
+    kind: 'delete', noteIds: captureHits(adapter, selected, true).noteIds,
+  }, adapter.clipBounds);
+  setItem.mockImplementationOnce(() => { throw new Error('Storage full'); });
+  expect(cut).toThrow('Storage full');
+  expect(engine.getRenderedNotes()).toEqual(before);
+  await cut();
+  const untouched = before.filter(n => n.id !== kick.id && n.id !== snare.id);
+  expect(engine.getRenderedNotes()).toEqual(untouched);
+  const copied = readClipboard();
+  expect(copied).toHaveLength(2);
+  vi.spyOn(adapter, 'playheadBeats', 'get').mockReturnValue(0.75);
+  const edit = preparePaste(adapter, 'Paste', copied, 0, 0.25).resolve([]);
+  await engine.applyNoteEdit('Paste', edit, adapter.clipBounds);
+  const source = before.filter(n => n.id === kick.id || n.id === snare.id).sort((a, b) => a.tick - b.tick);
+  expect(engine.getRenderedNotes()).toMatchObject([...untouched, ...source.map(n => ({
+    tick: 0.75 * Luna.TICKS_PER_BEAT + n.tick - source[0].tick, velocity: n.velocity,
+    pitch: n.pitch, articulationId: n.articulationId, channel: 9, manualVelocity: true, manualTiming: true,
+  }))]);
+  expect((await engine.applyNoteEdit('Paste', edit, adapter.clipBounds)).skipped).toBe(2);
+  expect(midi.notes.items).toHaveLength(4);
+});
+
+it('duplicates by whole beats from the latest selection across a clip boundary', async () => {
+  const { adapter, engine } = await setup([36, 38]);
+  let ids = engine.document.notes.map(n => n.id);
+  await engine.moveNotes(ids, 1);
+  for (const offset of [3, 5]) {
+    const { hits, first } = captureHits(adapter, new Set(ids), false);
+    const edit = preparePaste(adapter, 'Duplicate', hits, first, 0.25).resolve([]);
+    const result = await engine.applyNoteEdit('Duplicate', edit, adapter.clipBounds);
+    ids = result.selected!;
+    expect(ids).toHaveLength(2);
+    expect(captureHits(adapter, new Set(ids), false).first).toBe(Math.round((offset + 0.3) * Luna.TICKS_PER_BEAT));
+  }
+});
+
+it('switches rows in place, skips pre-roll and rejects collisions before writing', async () => {
+  const { adapter, engine, mock } = await setup([36], false, undefined, [38]);
+  const bounds = adapter.clipBounds;
+  const before = engine.getRenderedNotes();
+  const hit = before.find(n => n.tick >= 0)!;
+  const change = (pitch: number) => engine.applyNoteEdit('Change', {
+    kind: 'articulation', pitches: new Map(before.map(n => [n.id, pitch])),
+  }, bounds);
+  expect((await change(42)).skipped).toBe(1);
+  expect(engine.getRenderedNotes()).toEqual(before.map(n => n === hit
+    ? { ...n, originalMidi: 42, pitch: 42, articulationId: engine.activeMap.entries.find(e => e.midi === 42)!.articulationId }
+    : n));
+  await engine.applyNoteEdit('Draw', { ...stroke, beats: [bounds.get(hit.clipId)!.absoluteStart + hit.startBeats] }, bounds);
+  mock.transactions.length = 0;
+  await expect(change(36)).rejects.toThrow(/overlap/);
+  expect(mock.transactions).toEqual([]);
+});
+
+it('applies an unmatched paste choice only to the new hit in the next bar', async () => {
+  const { adapter, engine, session, track } = await setup([36]);
+  const before = engine.document;
+  const { hits } = captureHits(adapter, new Set([before.notes[0].id]), false);
+  const foreign = { ...hits[0], trackId: 'other', articulationId: 'missing' };
+  const plan = preparePaste(adapter, 'Paste at Next Bar', [foreign], 0, 0.25);
+  expect(plan.unmatched).toHaveLength(1);
+  const edit = plan.resolve([{ source: plan.unmatched[0].source, targetMapId: before.map.id, decision: { kind: 'mute' } }]);
+  expect(engine.document).toEqual(before);
+  await engine.applyNoteEdit('Paste', edit, adapter.clipBounds);
+  expect(engine.document.decisions).toEqual(before.decisions);
+  expect(engine.document.notes).toMatchObject([...before.notes, { exactPitch: 36, userMuted: true }]);
+  const clip = session.playlistFor(track)!.clips.items.find(c => c.id !== before.notes[0].clipId)!;
+  expect(clip.midi.notes.items[0]).toMatchObject({ startTick: 0.3 * Luna.TICKS_PER_BEAT, muted: true });
 });

@@ -571,3 +571,9 @@ header button:disabled { opacity: 0.5; cursor: default; }
   border-radius: 1px;
   box-shadow: 0 1px 2px #0009;
 }
+
+.hit-menu { margin: 0; width: 230px; color: inherit; }
+.hit-menu::backdrop { background: transparent; }
+.hit-menu button { display: block; width: 100%; text-align: left; }
+.hit-menu button:hover:enabled { background: var(--luna-list-color-selected-row); }
+.hit-menu input { position: sticky; top: 0; width: 100%; }
