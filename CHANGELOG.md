@@ -6,6 +6,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Smart Selection** selects rows or filters editable hits by scope, bar,
+  beat, velocity or individual mute state.
+- **Row Mute & Solo** uses native note mute, supports multiple solos and
+  leaves MIDI export unaffected.
+
 - **Hit Clipboard** shares copied and cut hits between Drum Programmer windows.
   Paste at the playhead, next beat or next bar, or duplicate the selection.
   Pasted and duplicated hits keep their original length.
@@ -28,6 +33,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   drag to change articulation. **Option/Alt-drag** leaves the originals in place.
 
 ### Fixed
+
+- Row Mute & Solo applies in LUNA to hits added or moved directly there.
+- Switching drum maps moves Row Mute & Solo with the notes they control,
+  including matched aliases and redirected rows.
 
 - Commands and selection clicks made immediately after an Option/Alt+Up/Down
   articulation step run after that step is saved. Switching tools or changing

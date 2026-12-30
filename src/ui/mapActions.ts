@@ -6,6 +6,7 @@ import type { DrumMap } from '../domain/types';
 import { mountPopover } from './popover';
 
 type MidiContext = Omit<MidiExportOptions, 'sourceMap' | 'targetMap' | 'startAtBar1'> & {
+  rowMixActive: boolean;
   selected: ReadonlySet<string>;
   clips: ReadonlySet<string>;
 };
@@ -48,6 +49,7 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
       <button>Export All Maps (JSON)</button>
       <button>Export MIDI (.mid)…</button>
       <div class="midi-export" hidden>
+        <div hidden>Row Mute/Solo is active and ignored by MIDI export.</div>
         <label>Target Library<select></select></label>
         <label>Scope<select></select></label>
         <label><input type="checkbox" checked>Start at Bar 1</label>
@@ -123,7 +125,9 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
   };
   // Keeps counts and enabled states current while the panel is open; keeps a still-valid scope choice.
   function syncScope() {
-    const { track, clips, selection } = scopedNotes(midiContext());
+    const context = midiContext();
+    midi.querySelector('div')!.hidden = !context.rowMixActive;
+    const { track, clips, selection } = scopedNotes(context);
     const previous = scope.value;
     scope.replaceChildren(
       new Option(`Track (${track.length} notes)`, 'track'),

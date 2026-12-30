@@ -5,7 +5,7 @@ import { getBuiltInMap } from '../domain/builtInMaps';
 import { applyRemapDecisions, canonicalizeNotes, type RawNote } from '../domain/remapper';
 import { applyScopedTransforms, LUNA_TICKS_PER_BEAT, scopeMatcher, type RenderedNote } from '../domain/transform';
 import type {
-  CanonicalNote, DrumMap, HumanizeConfig, QuantizeConfig, RemapPlan, TrackDocument, TransformScope,
+  CanonicalNote, DrumMap, HumanizeConfig, QuantizeConfig, RemapPlan, RowMix, TrackDocument, TransformScope,
 } from '../domain/types';
 
 export interface Document extends TrackDocument {
@@ -36,16 +36,28 @@ function normalizeScope(scope: TransformScope): TransformScope {
   }
 }
 
+function normalizeMix(mix?: RowMix): RowMix | undefined {
+  if (!mix) return;
+  const pitches = (values: number[]) => [...new Set(values)]
+    .filter(p => Number.isInteger(p) && p >= 0 && p <= 127).sort((a, b) => a - b);
+  const muted = pitches(mix.muted), solo = pitches(mix.solo);
+  if (muted.length || solo.length) return { muted, solo };
+}
+
 export function render(doc: Document) {
   const notes = applyScopedTransforms(doc.notes, doc.transforms);
   // A null target means the imported voicing, including alternative pitches.
   const plan = doc.targetMapId ? applyRemapDecisions(notes, doc.map, doc.decisions) : null;
   const pitches = new Map(plan?.assignments.map(a => [a.noteId, a.midi]));
-  const muted = new Set(plan?.mutedNoteIds);
-  return notes.map((note, i) => ({
-    ...note, pitch: note.pinnedPitch ?? note.exactPitch ?? pitches.get(note.id) ?? note.originalMidi,
-    muted: doc.notes[i].userMuted || (note.exactPitch == null && muted.has(note.id)),
-  }));
+  const remapMuted = new Set(plan?.mutedNoteIds);
+  const rowMuted = new Set(doc.rowMix?.muted), rowSolo = new Set(doc.rowMix?.solo);
+  const hasSolo = rowSolo.size > 0;
+  return notes.map((note, i) => {
+    const pitch = note.pinnedPitch ?? note.exactPitch ?? pitches.get(note.id) ?? note.originalMidi;
+    const ownMuted = doc.notes[i].userMuted || (note.exactPitch == null && remapMuted.has(note.id));
+    const mixMuted = rowMuted.has(pitch) || (hasSolo && !rowSolo.has(pitch));
+    return { ...note, pitch, ownMuted, muted: ownMuted || mixMuted };
+  });
 }
 
 export class TrackEngine {
@@ -62,6 +74,10 @@ export class TrackEngine {
   get originalSourceMapId() { return this.doc?.originalSourceMapId ?? this.sourceMapId; }
   get activeMapId() { return this.doc?.map.id; }
   get document() { return structuredClone(this.doc); }
+  get rowMix(): RowMix {
+    return structuredClone(this.doc?.rowMix) ?? { muted: [], solo: [] };
+  }
+  get hasRowMix() { return !!this.doc?.rowMix; }
   get customNames() { return { ...this.doc?.customNames }; }
   get transforms() { return structuredClone(this.doc.transforms); }
   get saving() { return this.busy; }
@@ -104,13 +120,34 @@ export class TrackEngine {
     this.doc = {
       version: 1, trackId, map: structuredClone(map), sourceMapId: map.id,
       targetMapId: null, transforms: [], decisions: [],
-      ...previous, notes: next,
+      ...previous, notes: next, rowMix: normalizeMix(previous?.rowMix),
       // Saved documents from before source selection already have a configured map.
       sourceMapConfirmed: previous?.sourceMapConfirmed ?? !!previous,
     };
     if (!previous || saved) this.pending = undefined;
     if (this.pending) this.preview(this.pending.map, this.pending.decisions);
     else this.notify();
+  }
+
+  toggleRowMute(pitch: number) {
+    return this.toggleRow(pitch, 'muted', 'Mute row', 'Unmute row');
+  }
+
+  toggleRowSolo(pitch: number) {
+    return this.toggleRow(pitch, 'solo', 'Solo row', 'Unsolo row');
+  }
+
+  private async toggleRow(pitch: number, key: keyof RowMix, enable: string, disable: string) {
+    if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127) return;
+    const mix = this.rowMix;
+    const index = mix[key].indexOf(pitch);
+    if (index < 0) mix[key].push(pitch);
+    else mix[key].splice(index, 1);
+    await this.edit(index < 0 ? enable : disable, { rowMix: normalizeMix(mix) });
+  }
+
+  async clearRowMix() {
+    if (this.hasRowMix) await this.edit('Clear mute/solo', { rowMix: undefined });
   }
 
   async setCustomName(key: string, value: string) {
@@ -129,7 +166,7 @@ export class TrackEngine {
     const ids = new Map(map.entries.map(entry => [entry.midi, entry.articulationId]));
     const current = this.getRenderedNotes();
     const notes = this.doc.notes.map((note, i) => ({
-      ...note, originalMidi: current[i].pitch, userMuted: current[i].muted,
+      ...note, originalMidi: current[i].pitch, userMuted: current[i].ownMuted,
       articulationId: ids.get(current[i].pitch) ?? null,
     }));
     await this.edit('Set source map', {
@@ -325,7 +362,37 @@ export class TrackEngine {
 
   private switchMap(map: DrumMap, decisions = this.doc.decisions) {
     const notes = this.doc.notes.map(({ exactPitch, ...note }) => note);
-    return this.edit('Switch map', { notes, map, targetMapId: map.id, decisions, sourceMapConfirmed: true });
+    const moves = new Map<number, Set<number>>();
+    const { muted, solo } = this.rowMix;
+    const controlled = new Set([...muted, ...solo]);
+    if (controlled.size) {
+      const before = render(this.doc);
+      const after = render({ ...this.doc, notes, map, targetMapId: map.id, decisions });
+      before.forEach((note, i) => {
+        if (!controlled.has(note.pitch)) return;
+        // edit() keeps incomplete hits on their current pitch.
+        const destination = after[i].durationBeats ? after[i].pitch : note.pitch;
+        const targets = moves.get(note.pitch) ?? new Set<number>();
+        targets.add(destination);
+        moves.set(note.pitch, targets);
+      });
+      const empty = [...controlled].filter(pitch => !moves.has(pitch));
+      const probes = canonicalizeNotes(empty.map(pitch => ({
+        id: String(pitch), clipId: '', pitch, channel: 0, startBeats: 0, durationBeats: 1, velocity: 1,
+      })), this.doc.map);
+      const plan = applyRemapDecisions(probes, map, decisions);
+      const assigned = new Map(plan.assignments.map(a => [a.noteId, a.midi]));
+      const remapMuted = new Set(plan.mutedNoteIds);
+      for (const probe of probes) {
+        const target = assigned.get(probe.id);
+        if (target !== undefined) moves.set(probe.originalMidi, new Set([target]));
+        else if (remapMuted.has(probe.id) || probe.articulationId === null)
+          moves.set(probe.originalMidi, new Set([probe.originalMidi]));
+      }
+    }
+    const remap = (pitch: number) => [...(moves.get(pitch) ?? [])];
+    const rowMix = normalizeMix({ muted: muted.flatMap(remap), solo: solo.flatMap(remap) });
+    return this.edit('Switch map', { notes, map, rowMix, targetMapId: map.id, decisions, sourceMapConfirmed: true });
   }
 
   async requestMapSwitch(map: DrumMap) {

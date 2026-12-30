@@ -3,6 +3,7 @@ import type { DrumMap } from './types';
 
 export interface MidiExportNote extends RawNote {
   muted?: boolean;
+  ownMuted?: boolean;
 }
 
 export interface MidiExportOptions {
@@ -40,7 +41,7 @@ function writeVlq(track: number[], value: number) {
 
 export function buildMidiFile(options: MidiExportOptions): MidiExportResult {
   const { sourceMap, targetMap, trackName, bpm = 120 } = options;
-  const notes = options.notes.filter(note => note.muted !== true);
+  const notes = options.notes.filter(note => !(note.ownMuted ?? note.muted));
   const pitches = new Map<string, number>();
   let unmatchedCount = 0;
   if (targetMap && targetMap.id !== sourceMap.id) {

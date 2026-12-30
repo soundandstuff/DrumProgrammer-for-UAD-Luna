@@ -71,12 +71,18 @@ export interface RemapPlan {
   unmatched: UnmatchedGroup[];
 }
 
+export interface RowMix {
+  muted: number[];
+  solo: number[];
+}
+
 // TrackEngine owns this snapshot. Rendering never overwrites the canonical notes.
 export interface TrackDocument {
   sourceMapConfirmed?: boolean;
   version: 1;
   trackId: string;
   targetMapId: string | null;
+  rowMix?: RowMix;
   customNames?: Record<string, string>;
   notes: CanonicalNote[];
   transforms: {
