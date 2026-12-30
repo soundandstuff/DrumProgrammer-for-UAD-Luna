@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { LUNA_TICKS_PER_BEAT as beat } from '../domain/transform';
 import { getBuiltInMap } from '../domain/builtInMaps';
+import { drumMapEntry } from '../domain/mapParser';
 import { TrackEngine } from './trackEngine';
 
 it('edits canonical bases and reconciles external changes independently of scoped renders', async () => {
@@ -297,4 +298,22 @@ it('preserves timing precedence when deletion makes selection scopes identical',
     [{ kind: 'selection', noteIds: ['a'] }, 1],
     [{ kind: 'selection', noteIds: ['d'] }, null],
   ]);
+});
+
+it('moves row mute and solo with notes matched by alias or redirected decisions', async () => {
+  const engine = new TrackEngine();
+  const source = { id: 'local', name: 'Local', entries: [drumMapEntry('Snare Hit', 'C3', 60)] };
+  engine.loadFromClips('kit', [60, 120].map((pitch, i) => ({
+    id: String(i), clipId: 'c', pitch, channel: 9, muted: false,
+    startBeats: i, velocity: 80, durationBeats: 0.1,
+  })), source);
+  await engine.toggleRowSolo(60);
+  await engine.toggleRowMute(120);
+  const gm = getBuiltInMap('gm')!;
+  const [group] = await engine.requestMapSwitch(gm);
+  await engine.applyUnmatchedDecisions([{
+    targetMapId: gm.id, source: group.source, decision: { kind: 'redirect', midi: 49 },
+  }]);
+  expect(engine.getRenderedNotes().map(n => [n.pitch, n.muted])).toEqual([[38, false], [49, true]]);
+  expect(engine.rowMix).toEqual({ muted: [49], solo: [38] });
 });

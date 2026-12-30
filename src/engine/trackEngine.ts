@@ -1,4 +1,3 @@
-import { preferredMidi } from '../domain/mapParser';
 import {
   position, editable, editTransforms, planInsert, planNudge, type Bounds, type ClipDraft, type NoteEdit,
 } from '../domain/noteEditing';
@@ -363,17 +362,35 @@ export class TrackEngine {
 
   private switchMap(map: DrumMap, decisions = this.doc.decisions) {
     const notes = this.doc.notes.map(({ exactPitch, ...note }) => note);
-    const choices = new Map(decisions.filter(d => d.targetMapId === map.id)
-      .map(d => [d.source.articulationId, d.decision]));
-    const remap = (pitch: number) => {
-      const id = this.row(pitch);
-      if (id === null) return [pitch];
-      const target = preferredMidi(map, id);
-      if (target !== undefined) return [target];
-      const choice = choices.get(id);
-      return choice?.kind === 'redirect' ? [choice.midi] : [];
-    };
+    const moves = new Map<number, Set<number>>();
     const { muted, solo } = this.rowMix;
+    const controlled = new Set([...muted, ...solo]);
+    if (controlled.size) {
+      const before = render(this.doc);
+      const after = render({ ...this.doc, notes, map, targetMapId: map.id, decisions });
+      before.forEach((note, i) => {
+        if (!controlled.has(note.pitch)) return;
+        // edit() keeps incomplete hits on their current pitch.
+        const destination = after[i].durationBeats ? after[i].pitch : note.pitch;
+        const targets = moves.get(note.pitch) ?? new Set<number>();
+        targets.add(destination);
+        moves.set(note.pitch, targets);
+      });
+      const empty = [...controlled].filter(pitch => !moves.has(pitch));
+      const probes = canonicalizeNotes(empty.map(pitch => ({
+        id: String(pitch), clipId: '', pitch, channel: 0, startBeats: 0, durationBeats: 1, velocity: 1,
+      })), this.doc.map);
+      const plan = applyRemapDecisions(probes, map, decisions);
+      const assigned = new Map(plan.assignments.map(a => [a.noteId, a.midi]));
+      const remapMuted = new Set(plan.mutedNoteIds);
+      for (const probe of probes) {
+        const target = assigned.get(probe.id);
+        if (target !== undefined) moves.set(probe.originalMidi, new Set([target]));
+        else if (remapMuted.has(probe.id) || probe.articulationId === null)
+          moves.set(probe.originalMidi, new Set([probe.originalMidi]));
+      }
+    }
+    const remap = (pitch: number) => [...(moves.get(pitch) ?? [])];
     const rowMix = normalizeMix({ muted: muted.flatMap(remap), solo: solo.flatMap(remap) });
     return this.edit('Switch map', { notes, map, rowMix, targetMapId: map.id, decisions, sourceMapConfirmed: true });
   }

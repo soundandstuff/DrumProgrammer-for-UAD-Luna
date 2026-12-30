@@ -300,6 +300,25 @@ it('uses native note mute for row changes, including multiple solos and new hits
   expect(states()).toEqual([false, false, false, false]);
 });
 
+it('applies row mute and solo once to hits added directly in LUNA', async () => {
+  const { engine, clip, midi, mock, client, session } = await setup([36, 38]);
+  await engine.toggleRowSolo(38);
+  const mute = vi.spyOn(midi, 'setMuted');
+  await clip.addNotes([36, 38].map((pitch, i) => ({
+    pitch, tick: (i + 3) * Luna.TICKS_PER_BEAT, lengthTicks: 1000, velocity: 83,
+  })));
+  await vi.waitFor(() => expect(midi.notes.items.map(n => n.muted)).toEqual([true, false, true, false]));
+  await mock.settled();
+  await client.settled();
+  const reopened = new LunaAdapter(session);
+  onTestFinished(() => reopened.dispose());
+  await reopened.start();
+  expect(mute).toHaveBeenCalledTimes(1);
+  expect(reopened.engine.document.notes.map(n => n.userMuted)).toEqual([false, false, false, false]);
+  await reopened.engine.clearRowMix();
+  expect(midi.notes.items.some(n => n.muted)).toBe(false);
+});
+
 it('preserves user and remap mutes while MIDI export ignores the row mix', async () => {
   const { engine, midi, mock, client, session } = await setup([42, 36, 120]);
   await midi.setMuted([midi.notes.items[1]], true);
