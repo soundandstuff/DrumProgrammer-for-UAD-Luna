@@ -77,15 +77,31 @@ In **⚙ Settings**, **Play From Stop** switches LUNA’s **Play From Stop Locat
 on or off. When it’s on, playback resumes where you stopped. Changes in
 LUNA also update the checkbox.
 
+**Smart Selection** works on editable hits in visible rows without writing to LUNA.
+Click an instrument name or focus it and press **Enter** to select the row.
+**Shift-click** or **Shift+Enter** adds the row to your selection.
+
+Open **Select ▾** and choose **Whole Track**, **Selected Clips** or **Current
+Selection**. Select all hits in that scope, invert the selection, or filter
+by the playhead’s bar, beat numbers, or an inclusive velocity range.
+Inverting leaves hits outside the scope unchanged. **Select Muted** finds
+individual and remap mutes and ignores row controls.
+
 Press **Cmd+A** (Mac) or **Ctrl+A** (Windows) to select all hits on visible
 rows across the track, including hits outside the viewport. **Scope** switches
 to **Selection** and **Note Vel** updates for those hits.
 
-Hold the speaker icon at the right of a row to audition its note. With the icon focused, hold
-Space or Enter. Release to stop.
+**Row Mute & Solo** uses LUNA’s native MIDI note mute. Click **M** to mute
+a row or **S** to solo it. You can solo several rows at once. Mute takes
+priority, even on a soloed row. Muted hits appear dimmed. **Clear Mute/Solo**
+restores the mix while preserving individual and remap mutes.
 
-Double-click an instrument name to rename it. Press Enter or click away to
-save, or press Escape to cancel. Choose **Reset to default** in the editor or
+Hold the speaker icon at the right of a row to audition its note, even when
+muted. With the icon focused, hold Space or Enter. Release to stop.
+
+Double-click an instrument name or press **F2** while it has focus to rename it.
+Press Enter or click away to save, or press Escape to cancel. Choose
+**Reset to default** in the editor or
 use the reset arrow beside a custom name to restore the original label.
 Names are saved per track without changing MIDI. They follow matching
 articulations across maps, with separate names for alternative rows.
@@ -242,9 +258,10 @@ to remap the file without changing the track. Unmatched hits keep their pitches.
 The status message reports how many were kept.
 
 **Scope** defaults to selected notes, then selected clips, then the whole track.
-Muted notes are skipped. **Start at Bar 1** moves the bar containing the first
-audible hit to bar 1, preserving the hit’s position within that bar. Turn it
-off to keep session positions.
+MIDI export ignores Row Mute/Solo and skips individually muted hits and remap
+mutes. **Start at Bar 1** moves the bar containing the first exported hit to
+bar 1, preserving the hit’s position within that bar. Turn it off to keep
+session positions.
 
 Click **Export .mid** to download a single-track Standard MIDI File (Type 0,
 480 PPQ) with edited timing and velocities, the session’s initial tempo and

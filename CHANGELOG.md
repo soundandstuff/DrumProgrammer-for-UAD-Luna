@@ -6,6 +6,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Smart Selection** selects rows or filters editable hits by scope, bar,
+  beat, velocity or individual mute state.
+- **Row Mute & Solo** uses native note mute, supports multiple solos and
+  leaves MIDI export unaffected.
+
 - **Hit Clipboard** shares copied and cut hits between Drum Programmer windows.
   Paste at the playhead, next beat or next bar, or duplicate the selection.
   Pasted and duplicated hits keep their original length.

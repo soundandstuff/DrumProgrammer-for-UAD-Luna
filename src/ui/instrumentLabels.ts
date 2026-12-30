@@ -16,7 +16,9 @@ export function speakerButton() {
   return speaker;
 }
 
-export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter, lock: EditLock, signal: AbortSignal) {
+export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter, lock: EditLock, signal: AbortSignal,
+                                      onSelect: (pitch: number, additive: boolean) => void,
+                                      onMix: (edit: () => Promise<void>) => void) {
   const list = document.createElement('div');
   // Keep the focused field outside the recycled rows so filtering can move it without blurring.
   const editor = document.createElement('div');
@@ -84,6 +86,15 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
     labels.replaceChildren();
   });
 
+  function mixButton(text: string) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'row-mix';
+    button.textContent = text;
+    button.ondblclick = event => event.stopPropagation();
+    return button;
+  }
+
   function createRow() {
     const row = document.createElement('div');
     row.className = 'instrument';
@@ -97,12 +108,12 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
     </svg>`;
     const speaker = speakerButton();
     speaker.onclick = speaker.ondblclick = event => event.stopPropagation();
-    row.append(name, clear, speaker);
+    row.append(mixButton('M'), mixButton('S'), name, clear, speaker);
     return list.appendChild(row);
   }
 
   return (track: string | undefined, rows: Rows) => {
-    const names = adapter.engine.customNames;
+    const { customNames: names, rowMix } = adapter.engine;
     const index = rows.findIndex(row => row.key === editing?.key);
     if (editing && (editing.track !== track || index < 0)) finish();
     if (editing) editor.style.top = index * rowHeight + 'px';
@@ -110,12 +121,29 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
     if (!track) return;
     rows.forEach(({ key, pitch, name }, i) => {
       const row = list.children[i] ?? createRow();
-      const [label, clear, speaker] = row.querySelectorAll('button');
+      const [mute, solo, label, clear, speaker] = row.querySelectorAll('button');
       const display = names[key] ?? name;
+      const muted = rowMix.muted.includes(pitch), soloed = rowMix.solo.includes(pitch);
+      row.classList.toggle('row-muted', muted || (rowMix.solo.length > 0 && !soloed));
+      mute.title = 'Mute ' + display;
+      solo.title = 'Solo ' + display;
+      for (const button of [mute, solo]) button.setAttribute('aria-label', button.title);
+      mute.setAttribute('aria-pressed', String(muted));
+      solo.setAttribute('aria-pressed', String(soloed));
+      mute.onclick = event => { if (event.detail) mute.blur(); onMix(() => adapter.engine.toggleRowMute(pitch)); };
+      solo.onclick = event => { if (event.detail) solo.blur(); onMix(() => adapter.engine.toggleRowSolo(pitch)); };
       label.textContent = label.title = display;
       const rename = () => start(track, key, display, !!names[key], i);
       label.ondblclick = rename;
-      label.onclick = event => { if (!event.detail) rename(); };
+      label.onclick = event => onSelect(pitch, event.shiftKey);
+      label.onkeydown = event => {
+        if (event.key === ' ') return label.blur();
+        if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+        if (event.key !== 'Enter' && event.key !== 'F2') return;
+        event.preventDefault();
+        if (event.key === 'F2') rename();
+        else onSelect(pitch, event.shiftKey);
+      };
       clear.hidden = !names[key];
       clear.onclick = () => save(track, key, '');
       speaker.dataset.pitch = String(pitch);

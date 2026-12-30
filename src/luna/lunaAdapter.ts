@@ -543,6 +543,17 @@ export class LunaAdapter {
     return this.session.musical.timeline.tickAt({ bar });
   }
 
+  barBeat(beats: number): { bar: number; beat: number } {
+    try {
+      const position = this.session.musical.timeline.barBeat(Math.round(beats * beat));
+      return { bar: position.bar, beat: position.beat };
+    } catch {
+      const count = Math.max(1, this.timeSignature.numerator || 4);
+      const index = Math.floor(beats / count);
+      return { bar: index + 1, beat: Math.floor(beats - index * count) + 1 };
+    }
+  }
+
   barNumber(beats: number) {
     return this.session.musical.timeline.barBeat(Math.round(beats * beat)).bar;
   }

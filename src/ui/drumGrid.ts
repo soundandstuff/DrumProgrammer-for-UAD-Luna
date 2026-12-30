@@ -1,3 +1,5 @@
+import { selectAllHits, selectRowHits, type SelectableHit } from '../domain/selection';
+import { mountSelectMenu } from './selectMenu';
 import { captureHits, isPaste, prepareDragCopy, preparePaste, readClipboard } from './hitClipboard';
 import { showHitMenu, type HitAction } from './hitMenu';
 import { clipAt, draftBounds, editable, type ClipDraft, type NoteEdit } from '../domain/noteEditing';
@@ -32,7 +34,7 @@ export type EditLock = {
   commit(edit: () => Promise<unknown>): Promise<void>;
 };
 
-type Hit = { clipId: string; id: string; row: number; beat: number; start: number; velocity: number };
+type Hit = SelectableHit & { row: number; beat: number; start: number; muted: boolean };
 type HitDrag = {
   anchor: Hit;
   group: Hit[];
@@ -284,6 +286,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     newClip.disabled = emptyClip.disabled = range.disabled = disabled || !!engine.pendingPlan;
     cancelClip.hidden = !draft;
     cancelClip.disabled = disabled;
+    const mixDisabled = disabled || !!engine.pendingPlan;
+    clearMix.disabled = mixDisabled || !engine.hasRowMix;
+    for (const button of labels.querySelectorAll<HTMLButtonElement>('.row-mix')) button.disabled = mixDisabled;
+    selectMenu(disabled);
     variants(disabled);
     mapActions.update(disabled);
     picker.setDisabled(disabled);
@@ -338,11 +344,11 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   };
   function midiContext() {
     const offsets = adapter.clipOffsets;
-    const notes = engine.getRenderedNotes().filter(note => !note.muted).map(note => ({
+    const notes = engine.getRenderedNotes().filter(note => !note.ownMuted).map(note => ({
       ...note, startBeats: note.startBeats + (offsets.get(note.clipId) ?? 0),
     }));
     return {
-      notes, selected, clips: new Set(adapter.selectedClipIds),
+      notes, selected, rowMixActive: engine.hasRowMix, clips: new Set(adapter.selectedClipIds),
       trackName: adapter.trackName || 'Drums', bpm: adapter.bpm, timeSignature: adapter.timeSignature,
       barStartBeats: (beats: number) => adapter.barStartBeats(beats),
     };
@@ -366,7 +372,32 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       updatePicker();
       updateSource();
     }), midiContext, report, options.signal);
-  const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal);
+  function selectHits(filter: (hits: Hit[]) => Set<string>) {
+    const apply = () => {
+      if (blocking()) return;
+      const ids = filter(hits);
+      selected.clear();
+      for (const id of ids) selected.add(id);
+      updateBar(view => transforms.update(view, selected.size ? 'Selection' : undefined));
+      draw();
+    };
+    if (!afterRowStep(apply)) apply();
+  }
+
+  function editMix(edit: () => Promise<void>) {
+    const apply = () => commitQueued(edit);
+    if (!afterRowStep(apply)) void apply();
+  }
+
+  const selectMenu = mountSelectMenu(adapter, selected, selectHits, options.signal);
+  const clearMix = document.querySelector<HTMLButtonElement>('#clear-row-mix')!;
+  clearMix.addEventListener('click', event => {
+    if (event.detail) clearMix.blur();
+    editMix(() => engine.clearRowMix());
+  }, options);
+  const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal,
+    (pitch, additive) => selectHits(hits => selectRowHits(hits, pitch, selected, additive)), editMix);
+
   function clearPreview() {
     previewBeats = undefined;
     previewVelocities = undefined;
@@ -585,6 +616,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       const previewing = gesture?.fader && previewVelocities?.has(hit.id);
       ctx.fillStyle = colors.checked || previewing ? velocityColor(velocity)
         : active ? '#FFBB00' : `rgba(229,245,255,${0.3 + velocity / 182})`;
+      ctx.globalAlpha = hit.muted ? 0.28 : 1;
       diamond(px, py);
       if (colors.checked && active) {
         ctx.strokeStyle = '#FFFFFF';
@@ -593,6 +625,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
         ctx.lineWidth = 1;
       }
     }
+    ctx.globalAlpha = 1;
     if (drag?.copy && drag.moved && (delta || rowOffset)) {
       ctx.save();
       ctx.fillStyle = '#FFBB0066';
@@ -880,13 +913,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       }
       if (key !== 'a' || (lock.active && !pendingRowActions())) return;
       event.preventDefault();
-      const selectAll = () => {
-        selected.clear();
-        for (const hit of hits) selected.add(hit.id);
-        updateBar(view => transforms.update(view, selected.size ? 'Selection' : undefined));
-        draw();
-      };
-      if (!afterRowStep(selectAll)) selectAll();
+      selectHits(selectAllHits);
       return;
     }
     if (key === 'd' || key === 'v') {
@@ -990,7 +1017,6 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const groups = trackId ? engine.pendingPlan?.unmatched : undefined;
     if (paste) remap.update(map, paste.map, paste.unmatched, paste.notes);
     else remap.update(map, trackId ? engine.pendingMap : undefined, groups, groups?.length ? engine.document.notes : []);
-    updateLock();
     track.title = track.textContent + ' — Click to switch scope to the whole track';
     const notes = trackId ? adapter.engine.getRenderedNotes() : [];
     pitches = engine.sourceMapConfirmed ? [] : notes.map(n => n.pitch);
@@ -1000,16 +1026,18 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     rows = trackId ? visibleRows(map, available, input('unmapped').checked, !drawing && input('unused').checked) : [];
     const indices = new Map(rows.map(({ pitch }, i) => [pitch, i]));
     updateLabels(trackId, rows);
+    updateLock();
     hits = [];
     emptyClip.hidden = !trackId || !adapter.midiCapable || !!draft || [...bounds.values()].some(c => c.active);
     end = draft ? draft.stopTick / ticks : 0;
     for (const clip of bounds.values()) end = Math.max(end, clip.absoluteStart + clip.lengthBeats);
     const visible = new Set<string>();
-    for (const { id, pitch, clipId, startBeats, velocity } of available) {
+    for (const { id, pitch, clipId, startBeats, velocity, ownMuted, muted } of available) {
       const row = indices.get(pitch);
       const beat = bounds.get(clipId)!.absoluteStart + startBeats;
       if (row === undefined) continue;
-      hits.push({ id, clipId, row, beat, start: startBeats, velocity });
+      const { bar, beat: beatInBar } = adapter.barBeat(beat);
+      hits.push({ id, clipId, pitch, row, beat, bar, beatInBar, start: startBeats, velocity, ownMuted, muted });
       visible.add(id);
     }
     for (const id of selected) if (!visible.has(id)) selected.delete(id);
@@ -1026,7 +1054,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     area.addEventListener('keydown', event => {
       if (!(event.target instanceof HTMLButtonElement) || event.isComposing) return;
       if (event.key !== ' ' && event.key !== 'Enter') return;
-      if (area === labels) event.stopPropagation();
+      if (area === labels && !event.target.matches('.instrument-name')) event.stopPropagation();
       if (!event.target.matches('.speaker')) return;
       event.stopPropagation();
       event.preventDefault();
@@ -1034,6 +1062,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     }, options);
     area.addEventListener('keyup', event => {
       if (event.key !== ' ' && event.key !== 'Enter') return;
+      if (event.target instanceof Element && event.target.matches('.instrument-name')) return;
       if (area === labels || held?.pointer === -1) event.stopPropagation();
       if (held?.pointer === -1) release();
     }, options);
@@ -1049,11 +1078,19 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     }, options);
   }
 
-  function editHits(label: string, edit: NoteEdit, preview?: Hit): Promise<boolean> {
+  function commitQueued(edit: () => Promise<void>) {
     let saved = false;
     const done = lock.commit(async () => {
-      const result = await engine.applyNoteEdit(label, edit, adapter.clipBounds);
+      await edit();
       saved = true;
+    }).then(() => saved);
+    if (runningQueued) queuedEdit = done;
+    return done;
+  }
+
+  function editHits(label: string, edit: NoteEdit, preview?: Hit): Promise<boolean> {
+    return commitQueued(async () => {
+      const result = await engine.applyNoteEdit(label, edit, adapter.clipBounds);
       if (options.signal.aborted) return;
       if (preview && 'pitches' in edit && result.skipped < edit.pitches.size)
         void previewHit(edit.pitches.get(preview.id)!, preview.velocity).catch(report);
@@ -1069,9 +1106,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       for (const hit of hits) if (ids.has(hit.id)) selected.add(hit.id);
       updateBar(view => transforms.update(view, selected.size ? 'Selection' : undefined));
       redraw();
-    }).then(() => saved);
-    if (runningQueued) queuedEdit = done;
-    return done;
+    });
   }
 
   async function previewHit(pitch: number, value: number) {

@@ -1,3 +1,4 @@
+import { buildMidiFile } from '../domain/midiExport';
 import { captureHits, pasteTargetTick, prepareDragCopy, preparePaste, readClipboard } from '../ui/hitClipboard';
 import { Luna } from '@uaudio/luna-builder-sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -270,6 +271,72 @@ it('previews instrument changes and waits for all choices before one remap trans
   expect(mock.transactions).toEqual(['begin', 'commit']);
   expect(midi.notes.items).toMatchObject([{ pitch: 66, channel: 9 }, { pitch: 120, muted: true }]);
   expect(engine.document.notes[0].originalMidi).toBe(42);
+});
+
+it('uses native note mute for row changes, including multiple solos and new hits', async () => {
+  const { adapter, engine, clip, midi } = await setup([36, 38, 42]);
+  const mute = vi.spyOn(midi, 'setMuted');
+  const remove = vi.spyOn(midi, 'deleteNotes');
+  const add = vi.spyOn(clip, 'addNotes');
+  const states = () => midi.notes.items.map(n => n.muted);
+  await engine.toggleRowSolo(38);
+  expect(states()).toEqual([true, false, true]);
+  await engine.toggleRowSolo(36);
+  expect(engine.rowMix.solo).toEqual([36, 38]);
+  expect(states()).toEqual([false, false, true]);
+  await engine.toggleRowMute(36);
+  expect(states()).toEqual([true, false, true]);
+  await engine.toggleRowMute(36);
+  await engine.toggleRowSolo(38);
+  expect(states()).toEqual([false, true, true]);
+  expect(mute).toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  expect(add).not.toHaveBeenCalled();
+
+  await engine.applyNoteEdit('Draw', { ...stroke, pitch: 38, beats: [3] }, adapter.clipBounds);
+  expect(states()).toEqual([false, true, true, true]);
+  await engine.clearRowMix();
+  expect(engine.document.rowMix).toBeUndefined();
+  expect(states()).toEqual([false, false, false, false]);
+});
+
+it('preserves user and remap mutes while MIDI export ignores the row mix', async () => {
+  const { engine, midi, mock, client, session } = await setup([42, 36, 120]);
+  await midi.setMuted([midi.notes.items[1]], true);
+  await mock.settled();
+  await client.settled();
+  await vi.waitFor(() => expect(engine.document.notes[1].userMuted).toBe(true));
+  await engine.toggleRowMute(42);
+  await engine.setInitialSourceMap('gm');
+  const target = getBuiltInMap('ml-drums')!;
+  const [group] = await engine.requestMapSwitch(target);
+  await engine.applyUnmatchedDecisions([{
+    targetMapId: target.id, source: group.source, decision: { kind: 'mute' },
+  }]);
+  const reopened = new LunaAdapter(session);
+  onTestFinished(() => reopened.dispose());
+  await reopened.start();
+  expect(reopened.engine.rowMix.muted).toEqual([66]);
+  const notes = reopened.engine.getRenderedNotes();
+  expect(notes.map(n => n.muted)).toEqual([true, true, true]);
+  expect(notes.map(n => n.ownMuted)).toEqual([false, true, true]);
+  expect(buildMidiFile({ notes, sourceMap: target, trackName: 'Kit' }).exportedCount).toBe(1);
+  await reopened.engine.clearRowMix();
+  expect(midi.notes.items.map(n => n.muted)).toEqual([false, true, true]);
+});
+
+it('redirects mapped rows, drops unmatched rows and keeps unmapped pitches', async () => {
+  const { engine } = await setup([38]);
+  await engine.setInitialSourceMap('gm');
+  await engine.toggleRowSolo(38);
+  await engine.toggleRowMute(42);
+  await engine.toggleRowMute(120);
+  const target = { ...engine.activeMap, id: 'empty', entries: [] };
+  const [group] = await engine.requestMapSwitch(target);
+  await engine.applyUnmatchedDecisions([{
+    targetMapId: target.id, source: group.source, decision: { kind: 'redirect', midi: 60 },
+  }]);
+  expect(engine.rowMix).toEqual({ muted: [120], solo: [60] });
 });
 
 it('keeps user mutes through moves and recovers from a failed replacement', async () => {
