@@ -319,6 +319,35 @@ it('applies row mute and solo once to hits added directly in LUNA', async () => 
   expect(midi.notes.items.some(n => n.muted)).toBe(false);
 });
 
+it('does not re-apply row mute and solo when undo replays an earlier state', async () => {
+  const { engine, clip, midi, mock, client, session } = await setup([36, 38]);
+  await engine.toggleRowSolo(38);
+  const store = session.storage.context('drum-programmer');
+  const saved = store.value('kit', 'state').value;
+  const setMuted = midi.setMuted.bind(midi);
+  let unmuted: unknown;
+  const mute = vi.spyOn(midi, 'setMuted').mockImplementation(async (...args) => {
+    unmuted ??= mock.value(midi.path, 'row_data');
+    return setMuted(...args);
+  });
+  await clip.addNotes([{ pitch: 36, tick: 3 * Luna.TICKS_PER_BEAT, lengthTicks: 1000, velocity: 83 }]);
+  await vi.waitFor(() => expect(midi.notes.items.map(n => n.muted)).toEqual([true, false, true]));
+  await mock.settled();
+  await client.settled();
+  mute.mockClear();
+
+  // MockEngine does not replay MIDI or storage transactions.
+  mock.setValue(session.path, 'can_redo', true);
+  mock.setValue(session.path, 'undo_uid', 'before-row-mix');
+  mock.setValue(midi.path, 'row_data', unmuted);
+  await store.set('kit', 'state', saved);
+  await mock.settled();
+  await client.settled();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(midi.notes.items.map(n => n.muted)).toEqual([true, false, false]);
+  expect(mute).not.toHaveBeenCalled();
+});
+
 it('preserves user and remap mutes while MIDI export ignores the row mix', async () => {
   const { engine, midi, mock, client, session } = await setup([42, 36, 120]);
   await midi.setMuted([midi.notes.items[1]], true);

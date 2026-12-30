@@ -762,7 +762,8 @@ export class LunaAdapter {
       this.engine.loadFromClips(track.id, rows.map(r => ({
         ...r, id: this.ids[r.key], startBeats: r.tick / beat,
       })), source ?? getBuiltInMap('gm')!, restore ? saved?.doc ?? null : undefined);
-      if (this.engine.hasRowMix) {
+      // Undo and redo replay a recorded state. Reconciling it would push a new edit and drop redo.
+      if (this.engine.hasRowMix && !replay) {
         const desired = new Map(this.engine.getRenderedNotes().map(n => [n.id, n.muted]));
         const notes = rows.map(({ key, note, ...row }) => ({
           ...row, id: this.ids[key], muted: desired.get(this.ids[key]) ?? row.muted,
