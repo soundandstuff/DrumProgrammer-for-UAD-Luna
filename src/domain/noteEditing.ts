@@ -38,7 +38,7 @@ export type NoteEdit =
   | { kind: 'delete'; noteIds: string[] }
   | { kind: 'nudge'; noteIds: string[]; deltaBeats: number };
 
-type Hit = RenderedNote & { pitch: number };
+export type Hit = RenderedNote & { pitch: number };
 const ticks = (beats: number) => Math.round(beats * beat);
 export const position = (clipId: string, pitch: number, tick: number) => [clipId, pitch, tick].join(':');
 
@@ -85,14 +85,15 @@ export function editTransforms(doc: TrackDocument, removed?: Set<string>) {
   return result.reverse();
 }
 
-export function planInsert(edit: Extract<NoteEdit, { kind: 'insert' | 'paste' }>, notes: Hit[], bounds: Bounds) {
+export function trackChannel(notes: readonly Hit[], bounds: Bounds) {
   const channels = Array<number>(16).fill(0);
-  const occupied = new Map<string, Hit>();
-  for (const note of notes) {
-    if (editable(note, bounds)) channels[note.channel]++;
-    occupied.set(position(note.clipId, note.pitch, note.tick), note);
-  }
-  const channel = channels.indexOf(Math.max(...channels));
+  for (const note of notes) if (editable(note, bounds)) channels[note.channel]++;
+  return channels.indexOf(Math.max(...channels));
+}
+
+export function planInsert(edit: Extract<NoteEdit, { kind: 'insert' | 'paste' }>, notes: readonly Hit[], bounds: Bounds) {
+  const occupied = new Map(notes.map(note => [position(note.clipId, note.pitch, note.tick), note]));
+  const channel = edit.kind === 'insert' ? trackChannel(notes, bounds) : 0;
   const hits: PasteHit[] = edit.kind === 'paste' ? edit.hits : edit.beats.map(absolute => ({
     absoluteTick: ticks(absolute), channel, articulationId: null, userMuted: false, pitch: edit.pitch,
     velocity: edit.velocity, durationBeats: edit.durationBeats,

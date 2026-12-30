@@ -6,6 +6,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **MIDI Import with Auto-Remap** opens Type 0 and Type 1 files from the map
+  menu or grid drop. Preview channel selection, unmatched articulations and
+  collisions before adding hits to the focused track.
+
 - **Smart Selection** selects rows or filters editable hits by scope, bar,
   beat, velocity or individual mute state.
 - **Row Mute & Solo** uses native note mute, supports multiple solos and

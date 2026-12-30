@@ -31,7 +31,7 @@ function download(name: string, data: BlobPart, type = name.endsWith('.csv') ? '
 
 export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, all: () => readonly DrumMap[],
                                 create: (name: string) => Promise<void>, saveTags: (map: DrumMap, tags: string[]) => void,
-                                midiContext: () => MidiContext,
+                                midiContext: () => MidiContext, onImportMidi: (file: File) => void,
                                 report: (message: string) => void, signal: AbortSignal) {
   const root = document.getElementById('map-actions')!;
   root.innerHTML = `<button aria-label="Drum map actions" title="Drum map actions">⋯</button>
@@ -47,6 +47,7 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
       <button>Export Current Map (JSON)</button>
       <button>Export Current Map (CSV)</button>
       <button>Export All Maps (JSON)</button>
+      <button>Import MIDI (.mid)…</button><input type="file" accept=".mid,.midi" hidden>
       <button>Export MIDI (.mid)…</button>
       <div class="midi-export" hidden>
         <div hidden>Row Mute/Solo is active and ignored by MIDI export.</div>
@@ -71,7 +72,7 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
   });
   target.onchange = () => target.blur();
   scope.onchange = () => scope.blur();
-  const [duplicate, save, cancel, tags, upload, json, csv, bundle, toggleMidi, exportMidi, cancelMidi] = panel.querySelectorAll('button');
+  const [duplicate, save, cancel, tags, upload, json, csv, bundle, importMidi, toggleMidi, exportMidi, cancelMidi] = panel.querySelectorAll('button');
   function editTags(map: DrumMap) {
     close();
     panel.classList.add('editing-tags');
@@ -112,6 +113,13 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
   json.onclick = () => exportCurrent('json');
   csv.onclick = () => exportCurrent('csv');
   bundle.onclick = () => { close(); download('drum-programmer-maps.json', serializeDrumMapBundle(all())); };
+  const midiFile = panel.querySelector<HTMLInputElement>('input[type=file]')!;
+  importMidi.onclick = () => { close(); midiFile.click(); };
+  midiFile.onchange = () => {
+    const selected = midiFile.files?.[0];
+    midiFile.value = '';
+    if (selected) onImportMidi(selected);
+  };
   toggleMidi.onclick = () => {
     editor.hidden = true;
     midi.hidden = !midi.hidden;
@@ -163,11 +171,12 @@ export function mountMapActions(file: HTMLInputElement, current: () => DrumMap, 
     }
   };
 
-  function update(blocked: boolean, trackChanged = false) {
+  function update(blocked: boolean, trackChanged = false, pendingPlan = false) {
     if (trackChanged || (blocked && !tagEditor.hidden)) close();
     tags.hidden = blocked || !current().userPreset;
     if (blocked) midi.hidden = true;
     else if (!midi.hidden) syncScope();
+    importMidi.disabled = blocked || pendingPlan;
     toggleMidi.disabled = blocked;
     duplicate.disabled = save.disabled = json.disabled = csv.disabled = blocked;
   }

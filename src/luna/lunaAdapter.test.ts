@@ -1,3 +1,5 @@
+import { smf } from '../../tests/smf';
+import { parseMidiFile, planMidiImport } from '../domain/midiImport';
 import { buildMidiFile } from '../domain/midiExport';
 import { captureHits, pasteTargetTick, prepareDragCopy, preparePaste, readClipboard } from '../ui/hitClipboard';
 import { Luna } from '@uaudio/luna-builder-sdk';
@@ -1081,4 +1083,37 @@ it('applies an unmatched paste choice only to the new hit in the next bar', asyn
   expect(engine.document.notes).toMatchObject([...before.notes, { exactPitch: 36, userMuted: true }]);
   const clip = session.playlistFor(track)!.clips.items.find(c => c.id !== before.notes[0].clipId)!;
   expect(clip.midi.notes.items[0]).toMatchObject({ startTick: 0, muted: true });
+});
+
+it.each([0, 1])('imports Type %i with local decisions and native row mix', async format => {
+  const { adapter, engine, session, track, clip } = await setup([36]);
+  const gap = format === 1;
+  if (gap) await engine.toggleRowSolo(36);
+  else await engine.toggleRowMute(38);
+  const before = engine.document;
+  const events = [30, 0x93, 36, 90, 20, 120, 91, 20, 121, 92, 20, 122, 93];
+  const file = parseMidiFile(gap ? smf(1, [], events) : smf(0, events));
+  const input = {
+    notes: file.streams[0].notes, sourceMap: getBuiltInMap('gm')!, targetMap: engine.activeMap,
+    startTick: gap ? 100 * Luna.TICKS_PER_BEAT : 0, channelMode: 'track' as const, trackChannel: 9,
+    existing: engine.getRenderedNotes(), bounds: adapter.clipBounds,
+    resolveGap: (at: number) => adapter.draftRange(1, at),
+  };
+  const { unmatched } = planMidiImport(input);
+  const choices = [{ kind: 'redirect', midi: 38 }, { kind: 'mute' }, { kind: 'keep' }] as const;
+  const plan = planMidiImport({ ...input, decisions: choices.map((decision, i) =>
+    ({ source: unmatched[i].source, targetMapId: before.map.id, decision })) });
+  expect(plan.collisionCount).toBe(gap ? 0 : 1);
+  const result = await engine.applyNoteEdit('Import MIDI', plan.edit!, adapter.clipBounds);
+  expect(result.skipped).toBe(plan.collisionCount);
+  expect(engine.document.decisions).toEqual(before.decisions);
+  expect(engine.document.notes[0]).toEqual(before.notes[0]);
+  expect(engine.getRenderedNotes().slice(-3)).toMatchObject([
+    { pitch: 38, ownMuted: false }, { pitch: 121, ownMuted: true }, { pitch: 122, ownMuted: false },
+  ]);
+  const dest = gap ? session.playlistFor(track)!.clips.items.find(c => c.id !== clip.id)! : clip;
+  const enabled = () => dest.midi.notes.items.map(n => dest.midi.events.byId(String(n.rowid))!.enabled);
+  expect(enabled()).toEqual([true, false, false, !gap]);
+  await engine.clearRowMix();
+  expect(enabled()).toEqual([true, true, false, true]);
 });
