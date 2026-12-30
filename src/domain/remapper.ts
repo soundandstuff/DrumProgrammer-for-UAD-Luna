@@ -1,5 +1,5 @@
 import { preferredMidi } from './mapParser';
-import type { CanonicalNote, DrumMap, RemapPlan, TrackDocument, UnmatchedGroup } from './types';
+import type { CanonicalNote, DrumMap, RemapPlan, TrackDocument, UnmatchedDecision, UnmatchedGroup } from './types';
 
 const coreMapIds = new Set(['gm', 'ml-drums', 'sd3', 'ggd-mm2']);
 
@@ -97,7 +97,11 @@ function suggestions(id: string): string[] {
 
 type Source = UnmatchedGroup['source'];
 
-function sourceKey(source: Source): string {
+export function initialDecision({ suggestion }: UnmatchedGroup): UnmatchedDecision {
+  return suggestion ? { kind: 'redirect', midi: suggestion.midi } : { kind: 'keep' };
+}
+
+export function sourceKey(source: Source): string {
   return source.articulationId === null
     ? `unknown:${source.originalMidi}:${source.channel}`
     : `id:${source.articulationId}`;

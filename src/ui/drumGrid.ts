@@ -1,3 +1,5 @@
+import { MAX_MIDI_IMPORT_BYTES, parseMidiFile } from '../domain/midiImport';
+import { mountMidiImport } from './midiImport';
 import { selectAllHits, selectRowHits, type SelectableHit } from '../domain/selection';
 import { mountSelectMenu } from './selectMenu';
 import { captureHits, isPaste, prepareDragCopy, preparePaste, readClipboard } from './hitClipboard';
@@ -67,13 +69,13 @@ function releaseSelectFocus(signal: AbortSignal) {
   const supportsOpen = CSS.supports('selector(select:open)');
   const isOpen = (select: HTMLSelectElement) => supportsOpen && select.matches(':open');
   document.addEventListener('change', event => {
-    if (event.target instanceof HTMLSelectElement) event.target.blur();
+    if (event.target instanceof HTMLSelectElement && !event.target.closest('dialog')) event.target.blur();
   }, options);
 
   // Native pickers can close without a change or even a second click.
   function afterDismissal(event: Event) {
     const select = event.target;
-    if (!(select instanceof HTMLSelectElement)) return;
+    if (!(select instanceof HTMLSelectElement) || select.closest('dialog')) return;
     const check = () => {
       if (signal.aborted || document.activeElement !== select) return;
       if (isOpen(select)) requestAnimationFrame(check);
@@ -85,7 +87,7 @@ function releaseSelectFocus(signal: AbortSignal) {
   document.addEventListener('click', afterDismissal, options);
   document.addEventListener('keydown', event => {
     const select = event.target;
-    if (!(select instanceof HTMLSelectElement) || event.isComposing) return;
+    if (!(select instanceof HTMLSelectElement) || event.isComposing || select.closest('dialog')) return;
     if (event.key === 'Enter' || event.key === 'Escape') afterDismissal(event);
     if (event.key !== ' ' || isOpen(select)) return;
     select.blur();
@@ -291,7 +293,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     for (const button of labels.querySelectorAll<HTMLButtonElement>('.row-mix')) button.disabled = mixDisabled;
     selectMenu(disabled);
     variants(disabled);
-    mapActions.update(disabled);
+    mapActions.update(disabled, false, !!engine.pendingPlan);
     picker.setDisabled(disabled);
     const transformDisabled = !!paste || engine.saving || (!!owner && owner !== 'slider');
     transforms.setDisabled(transformDisabled, delayed);
@@ -371,7 +373,49 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
         : [...maps, updated];
       updatePicker();
       updateSource();
-    }), midiContext, report, options.signal);
+    }), midiContext, importMidi, report, options.signal);
+
+  const midiImport = mountMidiImport(adapter, async edit => {
+    if (flushRowStep() || blocking() || engine.pendingPlan) return false;
+    return editHits('Import MIDI', edit);
+  }, options.signal);
+
+  async function importMidi(file: File) {
+    if (afterRowStep(() => void importMidi(file)) || blocking() || engine.pendingPlan || midiImport.dialog.open) return;
+    const { trackId, playlistId } = adapter;
+    const mapId = engine.activeMapId;
+    try {
+      if (file.size > MAX_MIDI_IMPORT_BYTES) throw new Error('MIDI file exceeds the 5 MB limit');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (blocking() || engine.pendingPlan || midiImport.dialog.open || trackId !== adapter.trackId ||
+          playlistId !== adapter.playlistId || mapId !== engine.activeMapId) return;
+      midiImport.open(parseMidiFile(bytes, file.name), availableMaps(), draft);
+    } catch (error) {
+      report(error instanceof Error ? error.message : error);
+    }
+  }
+
+  const viewport = document.getElementById('viewport')!;
+  for (const type of ['dragenter', 'dragover'] as const) {
+    viewport.addEventListener(type, event => {
+      if (!event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      const allowed = !blocking() && !engine.pendingPlan;
+      event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
+      viewport.classList.toggle('drop-target', allowed);
+    }, options);
+  }
+  viewport.addEventListener('dragleave', event => {
+    if (!viewport.contains(event.relatedTarget as Node | null)) viewport.classList.remove('drop-target');
+  }, options);
+  viewport.addEventListener('drop', event => {
+    event.preventDefault();
+    viewport.classList.remove('drop-target');
+    if (blocking() || engine.pendingPlan) return;
+    const file = Array.from(event.dataTransfer?.files ?? []).find(f => /\.midi?$/i.test(f.name));
+    if (file) void importMidi(file);
+  }, options);
+
   function selectHits(filter: (hits: Hit[]) => Set<string>) {
     const apply = () => {
       if (blocking()) return;
@@ -989,6 +1033,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function refresh() {
+    midiImport.refresh();
     if (owner === 'slider' && trackId === adapter.trackId) {
       refreshPending = true;
       return;
@@ -1050,7 +1095,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     await adapter.audition(held.pitch, 100, true);
   }
 
-  for (const area of [labels, remap.panel]) {
+  for (const area of [labels, remap.panel, midiImport.dialog]) {
     area.addEventListener('keydown', event => {
       if (!(event.target instanceof HTMLButtonElement) || event.isComposing) return;
       if (event.key !== ' ' && event.key !== 'Enter') return;
@@ -1098,7 +1143,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
         draft = undefined;
         refresh();
       }
-      if (result.skipped) report((edit.kind === 'paste' ? 'Skipped overlapping hits: ' :
+      if (label === 'Import MIDI' && edit.kind === 'paste') {
+        report(`Imported ${edit.hits.length - result.skipped} hits` +
+          (result.skipped ? ` (skipped ${result.skipped} overlapping)` : ''), true);
+      } else if (result.skipped) report((edit.kind === 'paste' ? 'Skipped overlapping hits: ' :
         'Skipped hidden or unavailable hits: ') + result.skipped);
       if (!result.selected) return;
       const ids = new Set(result.selected);

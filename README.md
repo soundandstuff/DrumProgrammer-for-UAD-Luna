@@ -250,6 +250,25 @@ Each import gets a new ID. CSV maps use the filename without its extension.
 Select the imported map in the toolbar to use it. Imported maps remain
 available across sessions on this computer.
 
+## MIDI Import with Auto-Remap
+
+Focus a drum track and choose **⋯ → Import MIDI (.mid)…** beside the drum map,
+or drop a `.mid` or `.midi` file onto the grid. Type 0 and Type 1 files with
+PPQ timing up to 5 MB are supported. Only notes are imported.
+
+Select tracks and channels in the preview. Channel 10 is preselected when present.
+Check the suggested **Source Map** or choose a built-in map or user preset.
+The **Target Map** stays on the focused track’s active map.
+
+Choose the playhead or the start of its bar as the origin. Leading silence is
+preserved. Use the track channel or keep each note’s file channel. The preview
+counts overlaps that will be skipped and flags placement errors. Hits in a gap
+use the active draft or create a clip spanning the required whole bars.
+
+Audition unmatched articulations and choose **Redirect**, **Mute** or **Keep Pitch**.
+These choices apply only to this import. **Row Mute & Solo** also applies to new
+hits. Clearing the row mix leaves individually muted hits muted.
+
 ## Export MIDI
 
 Open **⋯** beside the drum map and choose **Export MIDI (.mid)…**.
