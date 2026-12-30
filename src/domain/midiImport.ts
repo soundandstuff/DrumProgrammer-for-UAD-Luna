@@ -148,18 +148,19 @@ export function planMidiImport(input: ImportInput) {
   const summary = { canonical, unmatched, totalCount: hits.length, matchedCount: assignments.length,
     unmatchedCount: hits.length - assignments.length };
   try {
-    let from = Infinity, to = -Infinity;
-    for (const { absoluteTick } of hits) {
+    let from = Infinity, to = -Infinity, end = -Infinity;
+    for (const { absoluteTick, durationBeats } of hits) {
       if (!clipAt(bounds, absoluteTick / beat)) {
         from = Math.min(from, absoluteTick);
         to = Math.max(to, absoluteTick);
+        end = Math.max(end, absoluteTick + Math.max(1, Math.round(durationBeats * beat)) - 1);
       }
     }
     let gap: ClipDraft | undefined;
     if (from <= to) {
       if (draft && (from < draft.startTick || to >= draft.stopTick))
         throw new Error('Import falls outside the draft. Cancel the draft first');
-      gap = draft ?? input.resolveGap?.(from / beat, to / beat);
+      gap = draft ?? input.resolveGap?.(from / beat, end / beat);
       if (!gap) throw new Error('Import needs one free range of whole bars');
     }
     const edit = { kind: 'paste' as const, hits, draft: gap };

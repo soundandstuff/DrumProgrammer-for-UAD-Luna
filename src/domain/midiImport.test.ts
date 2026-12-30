@@ -55,3 +55,12 @@ it('maps to target rows, previews collisions and applies local choices with eith
   expect(planMidiImport({ ...input, channelMode: 'file', bounds: new Map(),
     resolveGap: () => { throw new Error('Overlap'); } }).error).toBe('Overlap');
 });
+
+it('sizes a new clip range to cover notes crossing the final bar boundary', () => {
+  const map = getBuiltInMap('gm')!;
+  const ranges: number[][] = [];
+  planMidiImport({ sourceMap: map, targetMap: map, startTick: 0, channelMode: 'track', trackChannel: 9,
+    existing: [], bounds: new Map(), notes: [{ pitch: 36, channel: 9, velocity: 90, startBeats: 3, durationBeats: 2 }],
+    resolveGap: (from, to) => { ranges.push([from, to]); throw new Error('stop'); } });
+  expect(ranges).toEqual([[3, 5 - 1 / beat]]);
+});
