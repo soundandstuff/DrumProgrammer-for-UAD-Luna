@@ -38,6 +38,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The loop ruler, grid shading and stopped playhead no longer jump to the
+  edited hit during articulation changes and other MIDI edits in LUNA.
 - Row Mute & Solo applies in LUNA to hits added or moved directly there.
 - Switching drum maps moves Row Mute & Solo with the notes they control,
   including matched aliases and redirected rows.
