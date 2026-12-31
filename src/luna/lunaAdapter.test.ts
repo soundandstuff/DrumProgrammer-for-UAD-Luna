@@ -140,6 +140,41 @@ it('seeks in session ticks without moving the subscribed loop range', async () =
   stop();
 });
 
+it('keeps the loop and stopped playhead stable during linked articulation edits', async () => {
+  const { adapter, engine, session, midi } = await setup([46]);
+  const transport = session.transport, beat = Luna.TICKS_PER_BEAT;
+  const hit = engine.getRenderedNotes()[0];
+  await transport.setLoop(0, 8 * beat);
+  await transport.looping.set(true);
+  await transport.setPlayStart(0);
+  const loop = { active: true, startBeats: 0, stopBeats: 8 };
+  const changed = vi.fn();
+  const stop = adapter.onTransportChange(changed);
+  const remove = midi.deleteNotes.bind(midi);
+  vi.spyOn(midi, 'deleteNotes').mockImplementationOnce(async notes => {
+    // Simulate LUNA linking transport to the SDK's temporary note selection.
+    await transport.setLoop(hit.tick, 8 * beat);
+    await transport.setPlayStart(hit.tick);
+    expect(transport.loopStart.value).toBe(hit.tick);
+    expect(adapter.loopRange).toEqual(loop);
+    expect(adapter.playheadBeats).toBe(0);
+    await remove(notes);
+    await transport.setLoop(0, 8 * beat);
+    await transport.setPlayStart(0);
+    changed.mockClear();
+  });
+
+  const pitches = new Map([[hit.id, 42]]);
+  await engine.applyNoteEdit('Change articulation', { kind: 'articulation', pitches }, adapter.clipBounds);
+  expect(midi.deleteNotes).toHaveBeenCalledOnce();
+  expect(changed).toHaveBeenCalled();
+  expect(adapter.loopRange).toEqual(loop);
+  expect(adapter.playheadBeats).toBe(0);
+  await transport.setLoop(beat, 8 * beat);
+  expect(adapter.loopRange).toEqual({ ...loop, startBeats: 1 });
+  stop();
+});
+
 it('follows Play From Stop in both directions and tolerates a missing client', async () => {
   const { adapter, session, client, mock } = await setup();
   expect(adapter.playFromStopLocation).toBeUndefined();
