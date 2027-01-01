@@ -45,13 +45,6 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Articulation changes and other MIDI edits no longer move LUNA’s loop to
   the edited note. Drum Programmer turns off the edit/play selection link
   for the write and restores it once all overlapping writes finish.
-
-### Known Issues
-
-- While Drum Programmer writes MIDI, LUNA's numeric loop start and stop
-  readout can show the edited note for a single frame, and the edit/play
-  link indicator briefly turns off. The loop itself and the playhead stay
-  unchanged.
 - Row Mute & Solo applies in LUNA to hits added or moved directly there.
 - Switching drum maps moves Row Mute & Solo with the notes they control,
   including matched aliases and redirected rows.
@@ -79,6 +72,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   moving them by 10 ms.
 - The grid excludes incomplete notes and hits outside trimmed clip boundaries
   from display and selection.
+
+### Known Issues
+
+- While Drum Programmer writes MIDI, LUNA’s numeric loop start and stop
+  readout can show the edited note for a single frame, and the edit/play
+  link indicator briefly turns off. The loop itself and the playhead stay
+  unchanged.
 
 ## [0.4.1] - 2026-12-28
 
