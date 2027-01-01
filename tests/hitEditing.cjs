@@ -190,6 +190,70 @@ async function check(browser) {
   await settle();
   assert.equal(await velocity.getAttribute('aria-valuenow'), '0');
 
+  // Layout changes save a pending articulation step before changing the rows.
+  await page.locator('#select-tool').click();
+  await page.evaluate(async () => {
+    await clip.addNotes([38, 37].map((pitch, i) => ({
+      pitch, tick: (i === 0 ? 0 : 0.5) * Luna.TICKS_PER_BEAT, lengthTicks: 1000, velocity: 83, channel: 9,
+    })));
+    await mock.settled();
+  });
+  await page.getByRole('button', { name: 'Rows ▾' }).click();
+  await page.getByLabel('Group by Instrument').check();
+  await page.locator('#labels .group').first().waitFor();
+  await page.getByRole('button', { name: 'Rows ▾' }).click();
+  await settle();
+  await page.locator('#labels [data-pitch="38"]').locator('xpath=..').locator('.instrument-name').click();
+  await immediate([down, ['click', '#labels [aria-label="Collapse Kick"]']]);
+  const collapsedKick = page.locator('#labels [aria-label="Expand Kick"]');
+  await collapsedKick.waitFor();
+  await settle();
+  assert.deepEqual(await pitchesNow(), [36, 36, 36, 37, 37]);
+
+  // Draw mode copies collapsed summary hits with Option/Alt-drag.
+  await page.locator('#draw-tool').click();
+  await settle();
+  const groupY = () => collapsedKick.evaluate(el => {
+    const row = el.closest('.instrument');
+    const main = document.querySelector('main');
+    main.scrollTop = main.scrollHeight;
+    return [...row.parentElement.children].indexOf(row) * 26 + 13 - main.scrollTop;
+  });
+  const box = await canvas.boundingBox();
+  let y = await groupY();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(box.x + 104, box.y + y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 152, box.y + y, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+  await settle();
+  assert.equal(await collapsedKick.count(), 1);
+  assert.deepEqual(await pitchesNow(), [36, 36, 36, 36, 37, 37]);
+
+  // A queued Option/Alt-click selects the summary hit without expanding its group.
+  await page.locator('#labels [data-pitch="37"]').locator('xpath=..').locator('.instrument-name').click();
+  y = await groupY();
+  await page.evaluate(y => {
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'ArrowUp', code: 'ArrowUp', altKey: true, cancelable: true,
+    }));
+    const canvas = document.querySelector('canvas[aria-label="Drum hits"]');
+    const rect = canvas.getBoundingClientRect();
+    const event = {
+      pointerId: 7, button: 0, bubbles: true, altKey: true,
+      clientX: rect.left + 104, clientY: rect.top + y,
+    };
+    canvas.dispatchEvent(new PointerEvent('pointerdown', event));
+    window.dispatchEvent(new PointerEvent('pointerup', event));
+  }, y);
+  await settle();
+  assert.equal(await collapsedKick.count(), 1);
+  assert.deepEqual(await pitchesNow(), [36, 36, 36, 36, 38, 38]);
+
+  await canvas.click({ position: { x: 500, y: await groupY() } });
+  await page.locator('#labels [aria-label="Collapse Kick"]').waitFor();
+
 }
 
 chromium.launch({ executablePath: process.env.CHROME_PATH }).then(async browser => {

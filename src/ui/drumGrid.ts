@@ -146,13 +146,16 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       grouped.checked = layout.grouped;
       return;
     }
-    void adapter.setRowLayout(next).catch(error => {
+    const saving = adapter.setRowLayout(next).then(() => true, error => {
       grouped.checked = layout.grouped;
       report(error);
+      return false;
     });
+    if (runningQueued) queuedEdit = saving;
   }
 
   function collapse(groups: GroupRow[], closed: boolean) {
+    if (trackId === adapter.trackId && afterRowStep(() => collapse(groups, closed))) return;
     const ids = new Set(layout.collapsed);
     for (const { key } of groups) {
       if (closed) ids.add(key);
@@ -161,7 +164,11 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     saveLayout({ ...layout, collapsed: [...ids] });
   }
 
-  grouped.addEventListener('change', () => saveLayout({ ...layout, grouped: grouped.checked }), options);
+  grouped.addEventListener('change', () => {
+    const enabled = grouped.checked;
+    const apply = () => saveLayout({ ...layout, grouped: enabled });
+    if (trackId !== adapter.trackId || !afterRowStep(apply)) apply();
+  }, options);
   for (const button of [collapseAll, expandAll]) button.addEventListener('click', () => {
     collapse(rows.filter((row): row is GroupRow => !!row.children), button === collapseAll);
     rowsMenu.close();
@@ -1289,7 +1296,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       const clickedRow = rows[yRow(origin.y)];
       const clickedPitch = clickedRow?.pitch;
       if (afterRowStep(() => {
-        if (erase && clickedRow?.children) {
+        if (erase && clickedRow?.children && !(altKey && clickedRow.collapsed && clicked)) {
           if (clickedRow.collapsed) collapse([clickedRow], false);
           return;
         }
@@ -1316,8 +1323,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const origin = point(event);
     const row = yRow(origin.y);
     const lane = rows[row];
-    if (drawing && lane?.collapsed) return collapse([lane], false);
     const anchor = hits.find(hit => hit.row === row && hitDiamond(origin, center(hit)));
+    if (drawing && lane?.collapsed && !(event.altKey && anchor)) return collapse([lane], false);
     if (anchor && drawing && !event.altKey) {
       editHits('Delete hit', { kind: 'delete', noteIds: [anchor.id] });
       return;
