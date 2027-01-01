@@ -1,7 +1,7 @@
 {
   "name": "drum_programmer",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.5.0",
   "type": "module",
   "description": "Drum Programmer, a LUNA Add On built with @uaudio/luna-builder-sdk",
   "scripts": {
