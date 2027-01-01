@@ -4,13 +4,15 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.5.0] - 2027-01-01
-
 ### Added
 
 - **Grouped drum rows** lets you collapse instruments into summary lanes,
   select a whole group, and move or copy hits in time while keeping their
   articulations. Each track remembers its layout.
+
+## [0.5.0] - 2027-01-01
+
+### Added
 
 - **MIDI Import with Auto-Remap** opens Type 0 and Type 1 files from the map
   menu or grid drop. Preview channel selection, unmatched articulations and
