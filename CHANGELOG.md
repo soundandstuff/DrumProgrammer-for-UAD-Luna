@@ -39,7 +39,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Creating or resizing a loop on the Drum Programmer ruler now writes the
-  intended start and stop to LUNA. The loop display follows LUNA’s loop.
+  intended start and stop to LUNA, and quick successive drags keep the newest
+  range. The loop display follows LUNA’s loop.
 - Row Mute & Solo applies in LUNA to hits added or moved directly there.
 - Switching drum maps moves Row Mute & Solo with the notes they control,
   including matched aliases and redirected rows.

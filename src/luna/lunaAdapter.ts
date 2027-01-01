@@ -165,6 +165,8 @@ export class LunaAdapter {
   private stops: (() => void)[] = [];
   private disposed = false;
   private writing = false;
+  private loopSave = Promise.resolve();
+  private loopRequest = 0;
   private revision?: string;
   private history = new Set<string>();
   private focusChanged = false;
@@ -440,15 +442,24 @@ export class LunaAdapter {
     const readLoop = () => this.session.client.store.load(this.session.path, {
       children: false, commands: false, propfilter: ['loop_start', 'loop_stop', 'looping'],
     });
+    const request = ++this.loopRequest;
+    const superseded = () => request !== this.loopRequest;
 
-    // Writing the start can move the stop. LUNA doesn't echo writes to the sender.
-    await loopStart.set(startTick);
-    await loopStop.set(stopTick);
-    await readLoop();
-    if (loopStart.value !== startTick || loopStop.value !== stopTick) {
+    // Saves run one at a time, and a newer drag replaces any save that hasn't written yet.
+    const save = this.loopSave.then(async () => {
+      if (superseded()) return;
+      // Writing the start can move the stop. LUNA doesn't echo writes to the sender.
+      await loopStart.set(startTick);
       await loopStop.set(stopTick);
       await readLoop();
-    }
+      if (superseded()) return;
+      if (loopStart.value !== startTick || loopStop.value !== stopTick) {
+        await loopStop.set(stopTick);
+        await readLoop();
+      }
+    });
+    this.loopSave = save.catch(() => {});
+    return save;
   }
 
   async setLooping(enabled: boolean): Promise<void> {

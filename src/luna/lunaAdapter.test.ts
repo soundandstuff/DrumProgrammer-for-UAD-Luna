@@ -136,6 +136,29 @@ it('waits for the loop start before writing the stop to LUNA', async () => {
   expect(loopStop.value).toBe(8 * Luna.TICKS_PER_BEAT);
 });
 
+it('saves overlapping loop drags in order and keeps the newest range', async () => {
+  const { adapter, session } = await setup();
+  const { loopStart, loopStop } = session.transport;
+  const beat = Luna.TICKS_PER_BEAT;
+  const setStart = loopStart.set.bind(loopStart);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const start = vi.spyOn(loopStart, 'set').mockImplementationOnce(async tick => {
+    await held;
+    await setStart(tick);
+  });
+  const stop = vi.spyOn(loopStop, 'set');
+
+  const first = adapter.setLoop(0, 4);
+  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+  const newer = [adapter.setLoop(2, 6), adapter.setLoop(4, 8)];
+  release();
+  await Promise.all([first, ...newer]);
+  expect(start.mock.calls).toEqual([[0], [4 * beat]]);
+  expect(stop.mock.calls).toEqual([[4 * beat], [8 * beat]]);
+  expect(adapter.loopRange).toMatchObject({ startBeats: 4, stopBeats: 8 });
+});
+
 it('retries the stop once and follows an empty host loop and later host changes', async () => {
   const { adapter, session, mock } = await setup();
   const beat = Luna.TICKS_PER_BEAT;
