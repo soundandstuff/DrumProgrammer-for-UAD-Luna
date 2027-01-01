@@ -1,3 +1,5 @@
+import { planLength, type ExpressionEdit, type Shift } from '../domain/noteLength';
+import { mappedRows } from '../domain/rowLayout';
 import {
   position, editable, editTransforms, planInsert, planNudge, type Bounds, type ClipDraft, type NoteEdit,
 } from '../domain/noteEditing';
@@ -111,6 +113,8 @@ export class TrackEngine {
       }
       const moved = Math.round(row.startBeats * LUNA_TICKS_PER_BEAT) !== last.tick;
       const velocityChanged = row.velocity !== last.velocity;
+      if (base.lengthEdit && Math.round(row.durationBeats * LUNA_TICKS_PER_BEAT) ===
+          Math.round(last.durationBeats * LUNA_TICKS_PER_BEAT)) note.lengthEdit = { ...base.lengthEdit };
       if (!moved) note.baseStartBeats = base.baseStartBeats;
       if (!velocityChanged) note.baseVelocity = base.baseVelocity;
       if (moved || base.manualTiming) note.manualTiming = true;
@@ -220,11 +224,41 @@ export class TrackEngine {
     }
   }
 
+  private rowKey(pitch: number) {
+    return mappedRows(this.doc.map).get(pitch)?.key ?? `pitch:${pitch}`;
+  }
+
+  async applyExpression(label: string, edit: ExpressionEdit, bounds: Bounds, shift?: Shift) {
+    if (this.pending) throw new Error('Finish the map switch first');
+    const result = planLength(this.getRenderedNotes(), edit, bounds, shift);
+    const { changes, defaultLength } = result;
+    const patch: Partial<Document> = {};
+    if (defaultLength) {
+      const key = this.rowKey(defaultLength.pitch);
+      if (this.doc.defaultLengths?.[key] !== defaultLength.beats)
+        patch.defaultLengths = { ...this.doc.defaultLengths, [key]: defaultLength.beats };
+    }
+    if (changes.size) patch.notes = this.doc.notes.map(note => {
+      const durationBeats = changes.get(note.id);
+      if (durationBeats === undefined) return note;
+      const next = { ...note, durationBeats };
+      if (edit.length.kind === 'reset') delete next.lengthEdit;
+      else next.lengthEdit ??= { originalBeats: note.durationBeats };
+      return next;
+    });
+    if (patch.notes || patch.defaultLengths) await this.edit(label, patch, !patch.notes);
+    return result;
+  }
+
   async applyNoteEdit(label: string, edit: NoteEdit, bounds: Bounds) {
     if (this.pending) throw new Error('Finish the map switch first');
     if (this.busy) throw new Error('Edit in progress');
     const rendered = this.getRenderedNotes();
     if (edit.kind === 'insert' || edit.kind === 'paste') {
+      if (edit.kind === 'insert' && this.doc.defaultLengths) {
+        const durationBeats = this.doc.defaultLengths[this.rowKey(edit.pitch)];
+        if (durationBeats) edit = { ...edit, durationBeats };
+      }
       const { fresh, existing } = planInsert(edit, rendered, bounds);
       if (edit.draft && !fresh.length) throw new Error('Draw a hit inside the draft');
       const added = fresh.map(hit => ({

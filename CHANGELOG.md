@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Note Length** shows note-off bars by track or row. Drag selected ends,
+  set or scale durations, join hits with legato, or save a row default.
 - **Grouped drum rows** lets you collapse instruments into summary lanes,
   select a whole group, and move or copy hits in time while keeping their
   articulations. Each track remembers its layout.

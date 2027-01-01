@@ -578,6 +578,16 @@ export class LunaAdapter {
     }
   }
 
+  get lengthShift() {
+    try {
+      const timeline = this.session.musical.timeline;
+      if (timeline.tempoLoaded) return (absoluteBeat: number, ms: number) => {
+        const start = Math.round(absoluteBeat * beat);
+        return (timeline.tickAtSeconds(timeline.seconds(start) + ms / 1000) - start) / beat;
+      };
+    } catch { /* Beat-based edits remain available without a tempo map. */ }
+  }
+
   timedNudge(position: number, direction: number): number {
     try {
       const timeline = this.session.musical.timeline;
