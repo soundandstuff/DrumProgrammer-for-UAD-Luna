@@ -164,8 +164,7 @@ export class LunaAdapter {
   private plugin?: string | null;
   private stops: (() => void)[] = [];
   private disposed = false;
-  private writing?: { loop: { active: boolean; startTick: number; stopTick: number }; stoppedTick?: number };
-  private transportListeners = new Map<() => void, () => void>();
+  private writing = false;
   private revision?: string;
   private history = new Set<string>();
   private focusChanged = false;
@@ -203,10 +202,7 @@ export class LunaAdapter {
   }
 
   get clipOffsets() { return new Map(this.clips.map(c => [c.id, (c.start.value ?? 0) / beat])); }
-  get playheadBeats() {
-    const stopped = this.isPlaying ? undefined : this.writing?.stoppedTick;
-    return (stopped ?? this.session.transport.tick) / beat;
-  }
+  get playheadBeats() { return this.session.transport.tick / beat; }
   get isPlaying() { return this.session.transport.playing.value === true; }
 
   get audioTracks() {
@@ -427,67 +423,40 @@ export class LunaAdapter {
     })), doc.map, next);
   }
 
-  // Linked edit/play selection can move the transport while the SDK selects notes for deletion.
-  private beginWrite() {
-    this.writing = {
-      loop: this.loopTicks,
-      stoppedTick: this.isPlaying ? undefined : this.session.transport.tick,
-    };
-  }
-
-  private endWrite() {
-    this.writing = undefined;
-    this.changed();
-    // A genuine host change may already have sent its last push during the write.
-    this.notifyTransport();
-  }
-
-  private notifyTransport() {
-    for (const listener of this.transportListeners.values()) {
-      try { listener(); } catch (error) { this.report(error); }
-    }
-  }
-
-  private get loopTicks() {
-    const { looping, loopStart, loopStop } = this.session.transport;
-    return this.writing?.loop ?? {
-      active: looping.value === true,
-      startTick: loopStart.value ?? 0,
-      stopTick: loopStop.value ?? 0,
-    };
-  }
-
   get loopRange() {
-    const { active, startTick, stopTick } = this.loopTicks;
-    return { active, startBeats: startTick / beat, stopBeats: stopTick / beat };
+    const { looping, loopStart, loopStop } = this.session.transport;
+    return {
+      active: looping.value === true,
+      startBeats: (loopStart.value ?? 0) / beat,
+      stopBeats: (loopStop.value ?? 0) / beat,
+    };
   }
 
   async setLoop(startBeats: number, stopBeats: number): Promise<void> {
     if (stopBeats <= startBeats) return;
     const startTick = Math.max(0, Math.round(startBeats * beat));
     const stopTick = Math.max(0, Math.round(stopBeats * beat));
-    await this.session.transport.setLoop(startTick, stopTick);
-    if (this.writing) {
-      Object.assign(this.writing.loop, { startTick, stopTick });
-      this.notifyTransport();
+    const { loopStart, loopStop } = this.session.transport;
+    const readLoop = () => this.session.client.store.load(this.session.path, {
+      children: false, commands: false, propfilter: ['loop_start', 'loop_stop', 'looping'],
+    });
+
+    // Writing the start can move the stop. LUNA doesn't echo writes to the sender.
+    await loopStart.set(startTick);
+    await loopStop.set(stopTick);
+    await readLoop();
+    if (loopStart.value !== startTick || loopStop.value !== stopTick) {
+      await loopStop.set(stopTick);
+      await readLoop();
     }
   }
 
   async setLooping(enabled: boolean): Promise<void> {
     await this.session.transport.looping.set(enabled);
-    if (this.writing) {
-      this.writing.loop.active = enabled;
-      this.notifyTransport();
-    }
   }
 
   async seekPlayhead(beats: number): Promise<void> {
-    const tick = Math.max(0, Math.round(beats * beat));
-    await this.session.transport.setPlayStart(tick);
-    if (this.writing && !this.isPlaying) {
-      this.writing.stoppedTick = tick;
-      this.notifyTransport();
-    }
+    await this.session.transport.setPlayStart(Math.max(0, Math.round(beats * beat)));
   }
 
   get hasPlayFromStopLocation() { return !!this.luna?.preferences?.playFromStopLocation; }
@@ -520,11 +489,7 @@ export class LunaAdapter {
         void watch.ready.catch(error => this.report(error));
       }
     }
-    const unsubscribe = () => {
-      if (this.transportListeners.delete(unsubscribe)) stops.forEach(stop => stop());
-    };
-    this.transportListeners.set(unsubscribe, listener);
-    return unsubscribe;
+    return () => stops.forEach(stop => stop());
   }
 
   get bpm(): number {
@@ -611,9 +576,10 @@ export class LunaAdapter {
     if (!trackId || !playlistId) throw new Error('Focus a MIDI track with an active playlist');
     let startTick: number, stopTick: number;
     if (range === 'loop') {
-      const loop = this.loopTicks;
-      if (!loop.active) throw new Error('Enable a loop in LUNA first');
-      ({ startTick, stopTick } = loop);
+      const { looping, loopStart, loopStop } = this.session.transport;
+      if (!looping.value) throw new Error('Enable a loop in LUNA first');
+      startTick = loopStart.value ?? 0;
+      stopTick = loopStop.value ?? 0;
     } else if (range === 'selection') {
       const { selectionStart, selectionStop } = this.session.context;
       startTick = selectionStart.value ?? 0;
@@ -701,7 +667,6 @@ export class LunaAdapter {
 
   dispose() {
     this.disposed = true;
-    for (const unsubscribe of this.transportListeners.keys()) unsubscribe();
     this.stops.splice(0).forEach(stop => stop());
     return this.release().catch(console.error);
   }
@@ -854,7 +819,7 @@ export class LunaAdapter {
     const previous = registry.value;
     const revision = crypto.randomUUID();
     let created: Luna.Clip | undefined;
-    this.beginWrite();
+    this.writing = true;
     try {
       const { clip, notes } = await lane.createNotes(seeds).catch(async error => {
         created = await findSeeds(lane, existing, seeds);
@@ -962,7 +927,8 @@ export class LunaAdapter {
       }
       throw new Error('Could not create drum clip. ' + (error instanceof Error ? error.message : error));
     } finally {
-      this.endWrite();
+      this.writing = false;
+      this.changed();
     }
   }
 
@@ -981,7 +947,7 @@ export class LunaAdapter {
     const additions = new Map(target);
     const touched = new Set<Luna.Clip>();
     const previous = variantId ? this.activeVariantId : null;
-    this.beginWrite();
+    this.writing = true;
     try {
       await this.session.transaction('Drum Programmer: ' + label, async () => {
         for (const clip of notes ? this.clips : []) {
@@ -1057,7 +1023,8 @@ export class LunaAdapter {
         await this.variantStore.activate(doc.trackId, previous);
       throw error;
     } finally {
-      this.endWrite();
+      this.writing = false;
+      this.changed();
     }
   }
 

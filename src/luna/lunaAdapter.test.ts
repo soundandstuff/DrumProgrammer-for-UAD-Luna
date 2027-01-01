@@ -108,16 +108,57 @@ it('keeps concurrent drum marker edits from two windows', async () => {
 
 it('writes valid loop ranges in ticks and toggles looping independently', async () => {
   const { adapter, session } = await setup();
-  const setLoop = vi.spyOn(session.transport, 'setLoop');
+  const start = vi.spyOn(session.transport.loopStart, 'set');
+  const stop = vi.spyOn(session.transport.loopStop, 'set');
   await adapter.setLoop(3, 3);
   await adapter.setLoop(4, 2);
   await adapter.setLoop(-1, 2.125);
-  expect(setLoop).toHaveBeenCalledTimes(1);
-  expect(setLoop).toHaveBeenCalledWith(0, Math.round(2.125 * Luna.TICKS_PER_BEAT));
+  expect(start).toHaveBeenCalledExactlyOnceWith(0);
+  expect(stop).toHaveBeenCalledExactlyOnceWith(Math.round(2.125 * Luna.TICKS_PER_BEAT));
   await adapter.setLooping(true);
   expect(adapter.loopRange).toEqual({ active: true, startBeats: 0, stopBeats: 2.125 });
   await adapter.setLooping(false);
   expect(adapter.loopRange.active).toBe(false);
+});
+
+it('waits for the loop start before writing the stop to LUNA', async () => {
+  const { adapter, session } = await setup();
+  const { loopStart, loopStop } = session.transport;
+  const setStart = loopStart.set.bind(loopStart);
+  const stop = vi.spyOn(loopStop, 'set');
+  vi.spyOn(loopStart, 'set').mockImplementationOnce(async tick => {
+    await setStart(tick);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  await adapter.setLoop(0, 8);
+  expect(loopStart.value).toBe(0);
+  expect(loopStop.value).toBe(8 * Luna.TICKS_PER_BEAT);
+});
+
+it('retries the stop once and follows an empty host loop and later host changes', async () => {
+  const { adapter, session, mock } = await setup();
+  const beat = Luna.TICKS_PER_BEAT;
+  const { loopStop } = session.transport;
+  const setStop = loopStop.set.bind(loopStop);
+  const stop = vi.spyOn(loopStop, 'set').mockImplementation(async tick => {
+    await setStop(tick);
+    mock.setValue(session.path, 'loop_stop', beat);
+  });
+
+  await adapter.setLoop(1, 9);
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(adapter.loopRange).toEqual({ active: false, startBeats: 1, stopBeats: 1 });
+
+  const unsubscribe = adapter.onTransportChange(vi.fn());
+  await session.client.settled();
+  mock.setValue(session.path, 'loop_start', 2 * beat);
+  mock.setValue(session.path, 'loop_stop', 6 * beat);
+  mock.setValue(session.path, 'looping', true);
+  await mock.settled();
+  await session.client.settled();
+  expect(adapter.loopRange).toEqual({ active: true, startBeats: 2, stopBeats: 6 });
+  unsubscribe();
 });
 
 it('seeks in session ticks without moving the subscribed loop range', async () => {
@@ -137,41 +178,6 @@ it('seeks in session ticks without moving the subscribed loop range', async () =
   await adapter.seekPlayhead(-1);
   expect(seek).toHaveBeenLastCalledWith(0);
   expect(adapter.loopRange).toEqual({ active: true, startBeats: 1, stopBeats: 5 });
-  stop();
-});
-
-it('keeps the loop and stopped playhead stable during linked articulation edits', async () => {
-  const { adapter, engine, session, midi } = await setup([46]);
-  const transport = session.transport, beat = Luna.TICKS_PER_BEAT;
-  const hit = engine.getRenderedNotes()[0];
-  await transport.setLoop(0, 8 * beat);
-  await transport.looping.set(true);
-  await transport.setPlayStart(0);
-  const loop = { active: true, startBeats: 0, stopBeats: 8 };
-  const changed = vi.fn();
-  const stop = adapter.onTransportChange(changed);
-  const remove = midi.deleteNotes.bind(midi);
-  vi.spyOn(midi, 'deleteNotes').mockImplementationOnce(async notes => {
-    // Simulate LUNA linking transport to the SDK's temporary note selection.
-    await transport.setLoop(hit.tick, 8 * beat);
-    await transport.setPlayStart(hit.tick);
-    expect(transport.loopStart.value).toBe(hit.tick);
-    expect(adapter.loopRange).toEqual(loop);
-    expect(adapter.playheadBeats).toBe(0);
-    await remove(notes);
-    await transport.setLoop(0, 8 * beat);
-    await transport.setPlayStart(0);
-    changed.mockClear();
-  });
-
-  const pitches = new Map([[hit.id, 42]]);
-  await engine.applyNoteEdit('Change articulation', { kind: 'articulation', pitches }, adapter.clipBounds);
-  expect(midi.deleteNotes).toHaveBeenCalledOnce();
-  expect(changed).toHaveBeenCalled();
-  expect(adapter.loopRange).toEqual(loop);
-  expect(adapter.playheadBeats).toBe(0);
-  await transport.setLoop(beat, 8 * beat);
-  expect(adapter.loopRange).toEqual({ ...loop, startBeats: 1 });
   stop();
 });
 
