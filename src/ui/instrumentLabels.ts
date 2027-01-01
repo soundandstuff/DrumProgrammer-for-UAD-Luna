@@ -1,9 +1,7 @@
 import type { LunaAdapter } from '../luna/lunaAdapter';
 import type { EditLock } from './drumGrid';
 import { rowHeight } from './gridMath';
-import type { visibleRows } from './rowFilter';
-
-type Rows = ReturnType<typeof visibleRows>;
+import type { GridRow, GroupRow } from './rowFilter';
 
 export function speakerButton() {
   const speaker = document.createElement('button');
@@ -18,6 +16,8 @@ export function speakerButton() {
 
 export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter, lock: EditLock, signal: AbortSignal,
                                       onSelect: (pitch: number, additive: boolean) => void,
+                                      onGroup: (group: GroupRow, additive: boolean) => void,
+                                      onCollapse: (group: GroupRow, collapsed: boolean) => void,
                                       onMix: (edit: () => Promise<void>) => void) {
   const list = document.createElement('div');
   // Keep the focused field outside the recycled rows so filtering can move it without blurring.
@@ -95,11 +95,31 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
     return button;
   }
 
-  function createRow() {
+  function updateGroup(row: Element, group: GroupRow) {
+    const [toggle, label] = row.querySelectorAll('button');
+    toggle.textContent = group.collapsed ? '▸' : '▾';
+    toggle.setAttribute('aria-expanded', String(!group.collapsed));
+    toggle.setAttribute('aria-label', (group.collapsed ? 'Expand ' : 'Collapse ') + group.name);
+    toggle.onclick = () => onCollapse(group, !group.collapsed);
+    toggle.onkeydown = event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      onCollapse(group, event.key === 'ArrowLeft');
+    };
+    label.textContent = label.title = group.name;
+    label.onclick = event => onGroup(group, event.shiftKey);
+  }
+
+  function createRow(group: boolean) {
     const row = document.createElement('div');
     row.className = 'instrument';
     const name = document.createElement('button');
     name.className = 'instrument-name';
+    if (group) {
+      row.classList.add('group');
+      row.append(document.createElement('button'), name);
+      return row;
+    }
     const clear = resetButton();
     clear.className = 'instrument-reset';
     clear.innerHTML = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
@@ -109,18 +129,26 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
     const speaker = speakerButton();
     speaker.onclick = speaker.ondblclick = event => event.stopPropagation();
     row.append(mixButton('M'), mixButton('S'), name, clear, speaker);
-    return list.appendChild(row);
+    return row;
   }
 
-  return (track: string | undefined, rows: Rows) => {
+  return (track: string | undefined, rows: GridRow[]) => {
     const { customNames: names, rowMix } = adapter.engine;
     const index = rows.findIndex(row => row.key === editing?.key);
     if (editing && (editing.track !== track || index < 0)) finish();
     if (editing) editor.style.top = index * rowHeight + 'px';
     while (list.childElementCount > rows.length) list.lastChild!.remove();
     if (!track) return;
-    rows.forEach(({ key, pitch, name }, i) => {
-      const row = list.children[i] ?? createRow();
+    rows.forEach((item, i) => {
+      let row = list.children[i];
+      if (!row || row.classList.contains('group') !== !!item.children) {
+        const next = createRow(!!item.children);
+        if (row) row.replaceWith(next);
+        else list.append(next);
+        row = next;
+      }
+      if (item.children) return updateGroup(row, item);
+      const { key, pitch, name } = item;
       const [mute, solo, label, clear, speaker] = row.querySelectorAll('button');
       const display = names[key] ?? name;
       const muted = rowMix.muted.includes(pitch), soloed = rowMix.solo.includes(pitch);

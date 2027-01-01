@@ -1,3 +1,4 @@
+import { parseRowLayout, type RowLayout } from '../domain/rowLayout';
 import { VariantStore, summary, type VariantMeta, type EditVariant, type EditVariantSummary, type VariantClipNote } from './variants';
 import { watchGuide, type GuideSegment } from './audioGuide';
 import { detectBuiltInMapForPlugin, getBuiltInMap } from '../domain/builtInMaps';
@@ -164,6 +165,7 @@ export class LunaAdapter {
   private store: Luna.StorageContext;
   private variantStore: VariantStore;
   private variantWork: Promise<unknown> = Promise.resolve();
+  private rowStore: Luna.StorageContext;
   private markerStore: Luna.StorageContext;
   private midi: Luna.SendMidi;
   private held = new Set<Audition>();
@@ -188,11 +190,26 @@ export class LunaAdapter {
               private options?: { settleTimeoutMs?: number }) {
     this.store = session.storage.context('drum-programmer');
     this.variantStore = new VariantStore(session.storage.context('drum-programmer.variants'));
+    this.rowStore = session.storage.context('drum-programmer.rows');
     this.markerStore = session.storage.context('drum-programmer.markers');
     this.midi = new Luna.SendMidi(session.client);
   }
 
   get trackId() { return this.track === this.session.focusedTrack.value ? this.track?.id : undefined; }
+  get rowLayout() {
+    return parseRowLayout(this.trackId && this.rowStore.value(this.trackId, 'layout').value);
+  }
+
+  async setRowLayout(layout: RowLayout) {
+    const id = this.trackId;
+    if (!id || this.disposed) return;
+    const current = this.rowStore.value(id, 'layout').value;
+    const value = JSON.stringify(layout);
+    if (current === value) return;
+    const method = current === undefined ? 'add' : 'set';
+    await this.rowStore[method](id, 'layout', value, { undoable: false });
+  }
+
   get midiCapable() {
     const type = this.track?.trackType.value;
     return type === 'instrument' || type === 'midi_matrix';
@@ -718,7 +735,7 @@ export class LunaAdapter {
 
   async start() {
     await Promise.all([this.session.playlists.load(), this.session.undoHistory.load(),
-      this.store.load(), this.markerStore.load(), this.variantStore.load(), this.session.markers?.load().catch(() => {})]);
+      this.store.load(), this.rowStore.load(), this.markerStore.load(), this.variantStore.load(), this.session.markers?.load().catch(() => {})]);
     for (const entry of this.session.undoHistory.items) this.history.add(entry.id);
     this.work = this.sync();
     await this.work;
@@ -812,6 +829,7 @@ export class LunaAdapter {
     const refresh = () => this.refreshView?.();
     this.stops.push(track.name.onChange(refresh), track.playlistUid.onChange(refresh),
       ...clips.flatMap(c => [c.start.onChange(refresh), c.stop.onChange(refresh)]),
+      this.rowStore.value(track.id, 'layout').onChange(refresh),
       state.onChange(this.changed),
       track.effects.onAnyChange(this.changed, { props: ['pluginName'] }));
     for (const lane of lanes) this.stops.push(lane.clips.onAnyChange(this.changed, { props: ['clipType'] }));
