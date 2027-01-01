@@ -108,16 +108,180 @@ it('keeps concurrent drum marker edits from two windows', async () => {
 
 it('writes valid loop ranges in ticks and toggles looping independently', async () => {
   const { adapter, session } = await setup();
-  const setLoop = vi.spyOn(session.transport, 'setLoop');
+  const start = vi.spyOn(session.transport.loopStart, 'set');
+  const stop = vi.spyOn(session.transport.loopStop, 'set');
   await adapter.setLoop(3, 3);
   await adapter.setLoop(4, 2);
   await adapter.setLoop(-1, 2.125);
-  expect(setLoop).toHaveBeenCalledTimes(1);
-  expect(setLoop).toHaveBeenCalledWith(0, Math.round(2.125 * Luna.TICKS_PER_BEAT));
+  expect(start).toHaveBeenCalledExactlyOnceWith(0);
+  expect(stop).toHaveBeenCalledExactlyOnceWith(Math.round(2.125 * Luna.TICKS_PER_BEAT));
   await adapter.setLooping(true);
   expect(adapter.loopRange).toEqual({ active: true, startBeats: 0, stopBeats: 2.125 });
   await adapter.setLooping(false);
   expect(adapter.loopRange.active).toBe(false);
+});
+
+it('selects the timeline range before writing a ruler loop', async () => {
+  const { adapter, session } = await setup();
+  const beat = Luna.TICKS_PER_BEAT;
+  const order: string[] = [];
+  const select = session.context.select.bind(session.context);
+  vi.spyOn(session.context, 'select').mockImplementation(async options => {
+    order.push('select');
+    await select(options);
+  });
+  const setStart = session.transport.loopStart.set.bind(session.transport.loopStart);
+  vi.spyOn(session.transport.loopStart, 'set').mockImplementation(async tick => {
+    order.push('start');
+    await setStart(tick);
+  });
+  await adapter.setLoop(0, 8);
+  expect(session.context.select).toHaveBeenCalledWith({ startTick: 0, stopTick: 8 * beat });
+  expect(order[0]).toBe('select');
+  expect(order).toContain('start');
+  expect(session.context.selectionStart.value).toBe(0);
+  expect(session.context.selectionStop.value).toBe(8 * beat);
+  expect(session.transport.loopStart.value).toBe(0);
+  expect(session.transport.loopStop.value).toBe(8 * beat);
+  expect(adapter.loopRange).toMatchObject({ startBeats: 0, stopBeats: 8 });
+});
+
+it('unlinks edit and play selections during an articulation write and restores the link', async () => {
+  const { adapter, session, engine, midi, mock } = await setup([46]);
+  const beat = Luna.TICKS_PER_BEAT;
+  const context = session.context;
+  mock.setValue(context.path, 'link_edit_and_play', true);
+  await context.linkEditAndPlay.set(true);
+  await session.transport.setLoop(0, 8 * beat);
+  await session.transport.looping.set(true);
+  const hit = engine.getRenderedNotes()[0];
+  const remove = midi.deleteNotes.bind(midi);
+  vi.spyOn(midi, 'deleteNotes').mockImplementationOnce(async notes => {
+    // MockEngine does not link the edit selection to the loop. Model that link here.
+    expect(context.linkEditAndPlay.value).toBe(false);
+    if (context.linkEditAndPlay.value === true) {
+      await session.transport.setLoop(hit.tick, hit.tick + Math.round(0.25 * beat));
+    }
+    await remove(notes);
+  });
+  await engine.applyNoteEdit('Change articulation', { kind: 'articulation', pitches: new Map([[hit.id, 42]]) }, adapter.clipBounds);
+  expect(midi.deleteNotes).toHaveBeenCalledOnce();
+  expect(context.linkEditAndPlay.value).toBe(true);
+  expect(session.transport.loopStart.value).toBe(0);
+  expect(session.transport.loopStop.value).toBe(8 * beat);
+  expect(adapter.loopRange).toEqual({ active: true, startBeats: 0, stopBeats: 8 });
+
+  await context.linkEditAndPlay.set(false);
+  const link = vi.spyOn(context.linkEditAndPlay, 'set');
+  await engine.applyNoteEdit('Change articulation', { kind: 'articulation', pitches: new Map([[engine.getRenderedNotes()[0].id, 46]]) }, adapter.clipBounds);
+  expect(link).not.toHaveBeenCalled();
+  expect(context.linkEditAndPlay.value).toBe(false);
+});
+
+it('keeps edit and play selections unlinked until overlapping adapter writes finish', async () => {
+  const { adapter, session, midi, mock } = await setup([46]);
+  const context = session.context;
+  mock.setValue(context.path, 'link_edit_and_play', true);
+  await context.linkEditAndPlay.set(true);
+  const other = new LunaAdapter(session);
+  onTestFinished(() => other.dispose());
+  await other.start();
+
+  const gates = [0, 1].map(() => {
+    let open!: () => void, enter!: () => void;
+    const opened = new Promise<void>(resolve => { open = resolve; });
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    return { open, opened, enter, entered };
+  });
+  const remove = midi.deleteNotes.bind(midi);
+  for (const gate of gates) {
+    vi.spyOn(midi, 'deleteNotes').mockImplementationOnce(async notes => {
+      gate.enter();
+      await gate.opened;
+      await remove(notes);
+    });
+  }
+  const edit = (target: LunaAdapter, pitch: number) => target.engine.applyNoteEdit('Change articulation', {
+    kind: 'articulation', pitches: new Map([[target.engine.getRenderedNotes()[0].id, pitch]]),
+  }, target.clipBounds);
+  const first = edit(adapter, 42);
+  await gates[0].entered;
+  const second = edit(other, 44);
+  const settled = Promise.allSettled([first, second]);
+  try {
+    await gates[1].entered;
+    gates[0].open();
+    await Promise.allSettled([first]);
+    expect(context.linkEditAndPlay.value).toBe(false);
+  } finally {
+    gates.forEach(gate => gate.open());
+    await settled;
+  }
+  await first;
+  expect(context.linkEditAndPlay.value).toBe(true);
+});
+
+it('waits for the loop start before writing the stop to LUNA', async () => {
+  const { adapter, session } = await setup();
+  const { loopStart, loopStop } = session.transport;
+  const setStart = loopStart.set.bind(loopStart);
+  const stop = vi.spyOn(loopStop, 'set');
+  vi.spyOn(loopStart, 'set').mockImplementationOnce(async tick => {
+    await setStart(tick);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  await adapter.setLoop(0, 8);
+  expect(loopStart.value).toBe(0);
+  expect(loopStop.value).toBe(8 * Luna.TICKS_PER_BEAT);
+});
+
+it('saves overlapping loop drags in order and keeps the newest range', async () => {
+  const { adapter, session } = await setup();
+  const { loopStart, loopStop } = session.transport;
+  const beat = Luna.TICKS_PER_BEAT;
+  const setStart = loopStart.set.bind(loopStart);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const start = vi.spyOn(loopStart, 'set').mockImplementationOnce(async tick => {
+    await held;
+    await setStart(tick);
+  });
+  const stop = vi.spyOn(loopStop, 'set');
+
+  const first = adapter.setLoop(0, 4);
+  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+  const newer = [adapter.setLoop(2, 6), adapter.setLoop(4, 8)];
+  release();
+  await Promise.all([first, ...newer]);
+  expect(start.mock.calls).toEqual([[0], [4 * beat]]);
+  expect(stop.mock.calls).toEqual([[4 * beat], [8 * beat]]);
+  expect(adapter.loopRange).toMatchObject({ startBeats: 4, stopBeats: 8 });
+});
+
+it('retries the stop once and follows an empty host loop and later host changes', async () => {
+  const { adapter, session, mock } = await setup();
+  const beat = Luna.TICKS_PER_BEAT;
+  const { loopStop } = session.transport;
+  const setStop = loopStop.set.bind(loopStop);
+  const stop = vi.spyOn(loopStop, 'set').mockImplementation(async tick => {
+    await setStop(tick);
+    mock.setValue(session.path, 'loop_stop', beat);
+  });
+
+  await adapter.setLoop(1, 9);
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(adapter.loopRange).toEqual({ active: false, startBeats: 1, stopBeats: 1 });
+
+  const unsubscribe = adapter.onTransportChange(vi.fn());
+  await session.client.settled();
+  mock.setValue(session.path, 'loop_start', 2 * beat);
+  mock.setValue(session.path, 'loop_stop', 6 * beat);
+  mock.setValue(session.path, 'looping', true);
+  await mock.settled();
+  await session.client.settled();
+  expect(adapter.loopRange).toEqual({ active: true, startBeats: 2, stopBeats: 6 });
+  unsubscribe();
 });
 
 it('seeks in session ticks without moving the subscribed loop range', async () => {
@@ -137,41 +301,6 @@ it('seeks in session ticks without moving the subscribed loop range', async () =
   await adapter.seekPlayhead(-1);
   expect(seek).toHaveBeenLastCalledWith(0);
   expect(adapter.loopRange).toEqual({ active: true, startBeats: 1, stopBeats: 5 });
-  stop();
-});
-
-it('keeps the loop and stopped playhead stable during linked articulation edits', async () => {
-  const { adapter, engine, session, midi } = await setup([46]);
-  const transport = session.transport, beat = Luna.TICKS_PER_BEAT;
-  const hit = engine.getRenderedNotes()[0];
-  await transport.setLoop(0, 8 * beat);
-  await transport.looping.set(true);
-  await transport.setPlayStart(0);
-  const loop = { active: true, startBeats: 0, stopBeats: 8 };
-  const changed = vi.fn();
-  const stop = adapter.onTransportChange(changed);
-  const remove = midi.deleteNotes.bind(midi);
-  vi.spyOn(midi, 'deleteNotes').mockImplementationOnce(async notes => {
-    // Simulate LUNA linking transport to the SDK's temporary note selection.
-    await transport.setLoop(hit.tick, 8 * beat);
-    await transport.setPlayStart(hit.tick);
-    expect(transport.loopStart.value).toBe(hit.tick);
-    expect(adapter.loopRange).toEqual(loop);
-    expect(adapter.playheadBeats).toBe(0);
-    await remove(notes);
-    await transport.setLoop(0, 8 * beat);
-    await transport.setPlayStart(0);
-    changed.mockClear();
-  });
-
-  const pitches = new Map([[hit.id, 42]]);
-  await engine.applyNoteEdit('Change articulation', { kind: 'articulation', pitches }, adapter.clipBounds);
-  expect(midi.deleteNotes).toHaveBeenCalledOnce();
-  expect(changed).toHaveBeenCalled();
-  expect(adapter.loopRange).toEqual(loop);
-  expect(adapter.playheadBeats).toBe(0);
-  await transport.setLoop(beat, 8 * beat);
-  expect(adapter.loopRange).toEqual({ ...loop, startBeats: 1 });
   stop();
 });
 
