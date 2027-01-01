@@ -141,32 +141,46 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const grouped = rowsMenu.panel.querySelector('input')!;
   const [collapseAll, expandAll] = rowsMenu.panel.querySelectorAll('button');
 
+  // Layout writes run one at a time, and each change builds on the newest requested layout,
+  // so quick successive changes cannot overwrite each other.
+  let pendingLayout: { track: typeof trackId; layout: typeof layout } | undefined;
+  let layoutWrite: Promise<unknown> = Promise.resolve();
+  const latestLayout = () => pendingLayout && pendingLayout.track === adapter.trackId ? pendingLayout.layout : layout;
+
   function saveLayout(next: typeof layout) {
     if (trackId !== adapter.trackId || blocking() || engine.pendingPlan) {
-      grouped.checked = layout.grouped;
+      grouped.checked = latestLayout().grouped;
       return;
     }
-    const saving = adapter.setRowLayout(next).then(() => true, error => {
+    const pending = { track: trackId, layout: next };
+    pendingLayout = pending;
+    const saving = layoutWrite.then(async () => {
+      if (pending.track === adapter.trackId) await adapter.setRowLayout(next);
+    }).then(() => true, error => {
       grouped.checked = layout.grouped;
       report(error);
       return false;
+    }).finally(() => {
+      if (pendingLayout === pending) pendingLayout = undefined;
     });
+    layoutWrite = saving;
     if (runningQueued) queuedEdit = saving;
   }
 
   function collapse(groups: GroupRow[], closed: boolean) {
     if (trackId === adapter.trackId && afterRowStep(() => collapse(groups, closed))) return;
-    const ids = new Set(layout.collapsed);
+    const base = latestLayout();
+    const ids = new Set(base.collapsed);
     for (const { key } of groups) {
       if (closed) ids.add(key);
       else ids.delete(key);
     }
-    saveLayout({ ...layout, collapsed: [...ids] });
+    saveLayout({ ...base, collapsed: [...ids] });
   }
 
   grouped.addEventListener('change', () => {
     const enabled = grouped.checked;
-    const apply = () => saveLayout({ ...layout, grouped: enabled });
+    const apply = () => saveLayout({ ...latestLayout(), grouped: enabled });
     if (trackId !== adapter.trackId || !afterRowStep(apply)) apply();
   }, options);
   for (const button of [collapseAll, expandAll]) button.addEventListener('click', () => {
