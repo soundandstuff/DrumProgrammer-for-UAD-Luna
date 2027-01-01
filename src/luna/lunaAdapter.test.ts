@@ -178,6 +178,49 @@ it('unlinks edit and play selections during an articulation write and restores t
   expect(context.linkEditAndPlay.value).toBe(false);
 });
 
+it('keeps edit and play selections unlinked until overlapping adapter writes finish', async () => {
+  const { adapter, session, midi, mock } = await setup([46]);
+  const context = session.context;
+  mock.setValue(context.path, 'link_edit_and_play', true);
+  await context.linkEditAndPlay.set(true);
+  const other = new LunaAdapter(session);
+  onTestFinished(() => other.dispose());
+  await other.start();
+
+  const gates = [0, 1].map(() => {
+    let open!: () => void, enter!: () => void;
+    const opened = new Promise<void>(resolve => { open = resolve; });
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    return { open, opened, enter, entered };
+  });
+  const remove = midi.deleteNotes.bind(midi);
+  for (const gate of gates) {
+    vi.spyOn(midi, 'deleteNotes').mockImplementationOnce(async notes => {
+      gate.enter();
+      await gate.opened;
+      await remove(notes);
+    });
+  }
+  const edit = (target: LunaAdapter, pitch: number) => target.engine.applyNoteEdit('Change articulation', {
+    kind: 'articulation', pitches: new Map([[target.engine.getRenderedNotes()[0].id, pitch]]),
+  }, target.clipBounds);
+  const first = edit(adapter, 42);
+  await gates[0].entered;
+  const second = edit(other, 44);
+  const settled = Promise.allSettled([first, second]);
+  try {
+    await gates[1].entered;
+    gates[0].open();
+    await Promise.allSettled([first]);
+    expect(context.linkEditAndPlay.value).toBe(false);
+  } finally {
+    gates.forEach(gate => gate.open());
+    await settled;
+  }
+  await first;
+  expect(context.linkEditAndPlay.value).toBe(true);
+});
+
 it('waits for the loop start before writing the stop to LUNA', async () => {
   const { adapter, session } = await setup();
   const { loopStart, loopStop } = session.transport;

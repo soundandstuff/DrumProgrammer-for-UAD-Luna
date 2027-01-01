@@ -149,6 +149,15 @@ async function findSeeds(lane: Luna.Playlist, existing: Set<string>, seeds: read
   })) return candidate;
 }
 
+type LinkWrites = { count: number; restore: boolean; queue: Promise<void> };
+const linkWrites = new Map<string, LinkWrites>();
+
+function queueLink<T>(state: LinkWrites, action: () => Promise<T>): Promise<T> {
+  const next = state.queue.then(action);
+  state.queue = next.then(() => {}, () => {});
+  return next;
+}
+
 export class LunaAdapter {
   readonly engine = new TrackEngine((label, doc, notes, draft) =>
     this.commit(label, doc, notes, undefined, draft));
@@ -435,20 +444,39 @@ export class LunaAdapter {
   }
 
   // deleteNotes selects the target notes, and a linked play selection moves the loop with them.
-  private async unlinkEditAndPlay() {
-    const link = this.session.context.linkEditAndPlay;
-    if (link.value !== true) return false;
-    await link.set(false);
-    return true;
-  }
-
-  private async restoreEditAndPlay(unlinked: boolean) {
-    if (!unlinked) return;
-    try {
-      await this.session.context.linkEditAndPlay.set(true);
-    } catch (error) {
-      this.report(error);
+  private async unlinkEditAndPlay(): Promise<() => Promise<void>> {
+    const key = this.session.uid;
+    let state = linkWrites.get(key);
+    if (!state) {
+      state = { count: 0, restore: false, queue: Promise.resolve() };
+      linkWrites.set(key, state);
     }
+    const shared = state;
+    const link = this.session.context.linkEditAndPlay;
+    shared.count++;
+    const release = () => queueLink(shared, async () => {
+      shared.count--;
+      if (shared.count > 0) return;
+      try {
+        if (shared.restore) await link.set(true);
+      } catch (error) {
+        this.report(error);
+      } finally {
+        if (shared.count === 0) linkWrites.delete(key);
+      }
+    });
+    try {
+      await queueLink(shared, async () => {
+        if (link.value === true) {
+          await link.set(false);
+          shared.restore = true;
+        }
+      });
+    } catch (error) {
+      await release();
+      throw error;
+    }
+    return release;
   }
 
   async setLoop(startBeats: number, stopBeats: number): Promise<void> {
@@ -851,9 +879,9 @@ export class LunaAdapter {
     const revision = crypto.randomUUID();
     let created: Luna.Clip | undefined;
     this.writing = true;
-    let unlinked = false;
+    let releaseLink: (() => Promise<void>) | undefined;
     try {
-      unlinked = await this.unlinkEditAndPlay();
+      releaseLink = await this.unlinkEditAndPlay();
       const { clip, notes } = await lane.createNotes(seeds).catch(async error => {
         created = await findSeeds(lane, existing, seeds);
         throw error;
@@ -960,7 +988,7 @@ export class LunaAdapter {
       }
       throw new Error('Could not create drum clip. ' + (error instanceof Error ? error.message : error));
     } finally {
-      await this.restoreEditAndPlay(unlinked);
+      await releaseLink?.();
       this.writing = false;
       this.changed();
     }
@@ -982,9 +1010,9 @@ export class LunaAdapter {
     const touched = new Set<Luna.Clip>();
     const previous = variantId ? this.activeVariantId : null;
     this.writing = true;
-    let unlinked = false;
+    let releaseLink: (() => Promise<void>) | undefined;
     try {
-      unlinked = await this.unlinkEditAndPlay();
+      releaseLink = await this.unlinkEditAndPlay();
       await this.session.transaction('Drum Programmer: ' + label, async () => {
         for (const clip of notes ? this.clips : []) {
           const remove: Luna.Note[] = [];
@@ -1059,7 +1087,7 @@ export class LunaAdapter {
         await this.variantStore.activate(doc.trackId, previous);
       throw error;
     } finally {
-      await this.restoreEditAndPlay(unlinked);
+      await releaseLink?.();
       this.writing = false;
       this.changed();
     }
