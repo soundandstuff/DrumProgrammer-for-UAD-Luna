@@ -121,6 +121,63 @@ it('writes valid loop ranges in ticks and toggles looping independently', async 
   expect(adapter.loopRange.active).toBe(false);
 });
 
+it('selects the timeline range before writing a ruler loop', async () => {
+  const { adapter, session } = await setup();
+  const beat = Luna.TICKS_PER_BEAT;
+  const order: string[] = [];
+  const select = session.context.select.bind(session.context);
+  vi.spyOn(session.context, 'select').mockImplementation(async options => {
+    order.push('select');
+    await select(options);
+  });
+  const setStart = session.transport.loopStart.set.bind(session.transport.loopStart);
+  vi.spyOn(session.transport.loopStart, 'set').mockImplementation(async tick => {
+    order.push('start');
+    await setStart(tick);
+  });
+  await adapter.setLoop(0, 8);
+  expect(session.context.select).toHaveBeenCalledWith({ startTick: 0, stopTick: 8 * beat });
+  expect(order[0]).toBe('select');
+  expect(order).toContain('start');
+  expect(session.context.selectionStart.value).toBe(0);
+  expect(session.context.selectionStop.value).toBe(8 * beat);
+  expect(session.transport.loopStart.value).toBe(0);
+  expect(session.transport.loopStop.value).toBe(8 * beat);
+  expect(adapter.loopRange).toMatchObject({ startBeats: 0, stopBeats: 8 });
+});
+
+it('unlinks edit and play selections during an articulation write and restores the link', async () => {
+  const { adapter, session, engine, midi, mock } = await setup([46]);
+  const beat = Luna.TICKS_PER_BEAT;
+  const context = session.context;
+  mock.setValue(context.path, 'link_edit_and_play', true);
+  await context.linkEditAndPlay.set(true);
+  await session.transport.setLoop(0, 8 * beat);
+  await session.transport.looping.set(true);
+  const hit = engine.getRenderedNotes()[0];
+  const remove = midi.deleteNotes.bind(midi);
+  vi.spyOn(midi, 'deleteNotes').mockImplementationOnce(async notes => {
+    // MockEngine does not link the edit selection to the loop. Model that link here.
+    expect(context.linkEditAndPlay.value).toBe(false);
+    if (context.linkEditAndPlay.value === true) {
+      await session.transport.setLoop(hit.tick, hit.tick + Math.round(0.25 * beat));
+    }
+    await remove(notes);
+  });
+  await engine.applyNoteEdit('Change articulation', { kind: 'articulation', pitches: new Map([[hit.id, 42]]) }, adapter.clipBounds);
+  expect(midi.deleteNotes).toHaveBeenCalledOnce();
+  expect(context.linkEditAndPlay.value).toBe(true);
+  expect(session.transport.loopStart.value).toBe(0);
+  expect(session.transport.loopStop.value).toBe(8 * beat);
+  expect(adapter.loopRange).toEqual({ active: true, startBeats: 0, stopBeats: 8 });
+
+  await context.linkEditAndPlay.set(false);
+  const link = vi.spyOn(context.linkEditAndPlay, 'set');
+  await engine.applyNoteEdit('Change articulation', { kind: 'articulation', pitches: new Map([[engine.getRenderedNotes()[0].id, 46]]) }, adapter.clipBounds);
+  expect(link).not.toHaveBeenCalled();
+  expect(context.linkEditAndPlay.value).toBe(false);
+});
+
 it('waits for the loop start before writing the stop to LUNA', async () => {
   const { adapter, session } = await setup();
   const { loopStart, loopStop } = session.transport;

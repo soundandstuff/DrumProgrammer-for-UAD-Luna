@@ -434,6 +434,23 @@ export class LunaAdapter {
     };
   }
 
+  // deleteNotes selects the target notes, and a linked play selection moves the loop with them.
+  private async unlinkEditAndPlay() {
+    const link = this.session.context.linkEditAndPlay;
+    if (link.value !== true) return false;
+    await link.set(false);
+    return true;
+  }
+
+  private async restoreEditAndPlay(unlinked: boolean) {
+    if (!unlinked) return;
+    try {
+      await this.session.context.linkEditAndPlay.set(true);
+    } catch (error) {
+      this.report(error);
+    }
+  }
+
   async setLoop(startBeats: number, stopBeats: number): Promise<void> {
     if (stopBeats <= startBeats) return;
     const startTick = Math.max(0, Math.round(startBeats * beat));
@@ -448,7 +465,10 @@ export class LunaAdapter {
     // Saves run one at a time, and a newer drag replaces any save that hasn't written yet.
     const save = this.loopSave.then(async () => {
       if (superseded()) return;
-      // Writing the start can move the stop. LUNA doesn't echo writes to the sender.
+      // With edit and play selections linked, LUNA's loop follows the timeline selection.
+      // Setting only loop_start/loop_stop left the host range empty in the live trace.
+      await this.session.context.select({ startTick, stopTick });
+      if (superseded()) return;
       await loopStart.set(startTick);
       await loopStop.set(stopTick);
       await readLoop();
@@ -831,7 +851,9 @@ export class LunaAdapter {
     const revision = crypto.randomUUID();
     let created: Luna.Clip | undefined;
     this.writing = true;
+    let unlinked = false;
     try {
+      unlinked = await this.unlinkEditAndPlay();
       const { clip, notes } = await lane.createNotes(seeds).catch(async error => {
         created = await findSeeds(lane, existing, seeds);
         throw error;
@@ -938,6 +960,7 @@ export class LunaAdapter {
       }
       throw new Error('Could not create drum clip. ' + (error instanceof Error ? error.message : error));
     } finally {
+      await this.restoreEditAndPlay(unlinked);
       this.writing = false;
       this.changed();
     }
@@ -959,7 +982,9 @@ export class LunaAdapter {
     const touched = new Set<Luna.Clip>();
     const previous = variantId ? this.activeVariantId : null;
     this.writing = true;
+    let unlinked = false;
     try {
+      unlinked = await this.unlinkEditAndPlay();
       await this.session.transaction('Drum Programmer: ' + label, async () => {
         for (const clip of notes ? this.clips : []) {
           const remove: Luna.Note[] = [];
@@ -1034,6 +1059,7 @@ export class LunaAdapter {
         await this.variantStore.activate(doc.trackId, previous);
       throw error;
     } finally {
+      await this.restoreEditAndPlay(unlinked);
       this.writing = false;
       this.changed();
     }
