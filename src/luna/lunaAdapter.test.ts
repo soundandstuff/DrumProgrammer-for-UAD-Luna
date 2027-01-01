@@ -766,6 +766,34 @@ it('duplicates live MIDI into separate variant records and restores edits on rap
   expect(midi.notes.items[2]).toMatchObject({ pitch: 36, muted: true });
 });
 
+it('refuses a variant switch and nudge before deleting hits under a higher MIDI clip', async () => {
+  const { adapter, engine, session, mock, clip, midi } = await setup([36], false, { settleTimeoutMs: 0 });
+  const beat = Luna.TICKS_PER_BEAT;
+  const upper = mock.addMidiClip('s', 'kit', { startTick: clip.start.value, stopTick: clip.stop.value });
+  mock.setValue(session.playlists.byId(adapter.playlistId!)!.path + '/clips/' + upper, 'layer', 1);
+  for (let i = 1; i <= 5; i++) mock.addMidiClip('s', 'kit', { startTick: i * 4 * beat });
+  await vi.waitFor(() => {
+    expect(adapter.clipBounds.size).toBe(7);
+    expect(adapter.clipBounds.get(upper)?.layer).toBe(1);
+  });
+  await adapter.createVariant();
+  const [older, active] = adapter.variants;
+  await clip.addNotes([66, 42].map(pitch => ({ pitch, tick: beat / 4, lengthTicks: 120, velocity: 90 })));
+  await vi.waitFor(() => expect(engine.document.notes).toHaveLength(3));
+  const hit = engine.document.notes.find(n => n.originalMidi === 66)!;
+  const before = [...midi.notes.items];
+  // Live LUNA silently ignores clear on this fully covered clip.
+  vi.spyOn(midi, 'deleteNotes').mockResolvedValue(undefined);
+  const transaction = vi.spyOn(session, 'transaction');
+  const refusal = /cannot delete.*covered by a higher MIDI clip/i;
+  await expect(adapter.switchVariant(older.id)).rejects.toThrow(refusal);
+  expect(adapter.activeVariantId).toBe(active.id);
+  expect(midi.notes.items).toEqual(before);
+  await expect(engine.moveNotes([hit.id], 0.25)).rejects.toThrow(refusal);
+  expect(midi.notes.items).toEqual(before);
+  expect(transaction).not.toHaveBeenCalled();
+});
+
 it('skips deleted clips and leaves new clips untouched when restoring a variant', async () => {
   const { adapter, mock, session, track, engine } = await setup();
   const lane = session.playlistFor(track)!;

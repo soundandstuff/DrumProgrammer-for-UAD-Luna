@@ -4,6 +4,25 @@ Some Drum Programmer behaviour is shaped by what the LUNA Builder SDK can and
 cannot do today. This page lists each such decision, what it affects and why.
 It is updated whenever a release adds, changes or removes one.
 
+## Deleting hits under overlapping MIDI clips
+
+**Affects:** edit-version switches, nudges, and other edits that delete or
+replace hits in a MIDI clip covered by a higher MIDI clip on the same playlist.
+
+LUNA can silently ignore a deletion when a higher MIDI clip on the same
+playlist covers the hit's start. The SDK's `deleteNotes` selects notes and
+runs `clear`. It has no command to delete a row directly from a specific
+clip. A nudge can therefore add the moved hit while leaving the original
+in place.
+
+Drum Programmer checks every planned deletion before starting the edit.
+If any hit starts inside the overlap, the entire edit stops and the active
+variant stays unchanged. This includes variant switches, nudges and other
+edits that replace hits. Move the covering clip away in LUNA and try again.
+
+Hits that start outside the overlap remain editable. Adding hits or changing
+only velocity or mute still works without this restriction.
+
 ## Loop and selection changes during MIDI edits
 
 **Affects:** articulation changes, deleting and moving hits, and other edits
