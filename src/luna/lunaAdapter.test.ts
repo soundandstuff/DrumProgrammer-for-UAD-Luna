@@ -187,6 +187,31 @@ it('keeps the loop and stopped playhead stable during and after linked articulat
   stop();
 });
 
+it.each(['start', 'stop'] as const)('keeps the loop strip when LUNA collapses the %s edge first after an edit', async first => {
+  const { adapter, engine, session } = await setup([46]);
+  const transport = session.transport, beat = Luna.TICKS_PER_BEAT;
+  const hit = engine.getRenderedNotes()[0];
+  await transport.setLoop(0, 8 * beat);
+  await transport.looping.set(true);
+  const loop = { active: true, startBeats: 0, stopBeats: 8 };
+  const seen: { startBeats: number; stopBeats: number }[] = [];
+  const stop = adapter.onTransportChange(() => seen.push(adapter.loopRange));
+  await engine.applyNoteEdit('Change articulation', { kind: 'articulation', pitches: new Map([[hit.id, 42]]) }, adapter.clipBounds);
+  seen.length = 0;
+  const edges = [transport.loopStart, transport.loopStop];
+  for (const edge of first === 'start' ? edges : edges.reverse()) {
+    await edge.set(hit.tick);
+    await session.client.settled();
+  }
+  expect(transport.loopStop.value).toBe(transport.loopStart.value);
+  expect(seen.length).toBeGreaterThan(0);
+  for (const range of seen) expect(range.stopBeats).toBeGreaterThan(range.startBeats);
+  expect(adapter.loopRange).toEqual(loop);
+  await adapter.setLoop(1, 8);
+  expect(adapter.loopRange).toEqual({ ...loop, startBeats: 1 });
+  stop();
+});
+
 it('follows Play From Stop in both directions and tolerates a missing client', async () => {
   const { adapter, session, client, mock } = await setup();
   expect(adapter.playFromStopLocation).toBeUndefined();

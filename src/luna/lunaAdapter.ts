@@ -471,7 +471,8 @@ export class LunaAdapter {
     const fallback = this.loopFallback;
     if (fallback) {
       if (stopTick <= startTick) return { ...fallback, active };
-      if (startTick !== fallback.startTick || stopTick !== fallback.stopTick)
+      // LUNA pushes loop edges separately, so one moved edge can be a step towards an empty range.
+      if (startTick !== fallback.startTick && stopTick !== fallback.stopTick)
         this.loopFallback = undefined;
     }
     return { active, startTick, stopTick };
