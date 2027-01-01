@@ -1,0 +1,42 @@
+# LUNA SDK limitations
+
+Some Drum Programmer behaviour is shaped by what the LUNA Builder SDK can and
+cannot do today. This page lists each such decision, what it affects and why.
+It is updated whenever a release adds, changes or removes one.
+
+## Loop and selection changes during MIDI edits
+
+**Affects:** articulation changes, deleting and moving hits, and other edits
+that rewrite notes (since 0.5.0).
+
+The SDK selects notes in LUNA while it deletes or rewrites them, and LUNA links
+the edit selection to the loop by default. Without a countermeasure, the loop
+jumped to the edited note during each edit. Drum Programmer therefore turns off
+LUNA's edit/play selection link for the duration of a MIDI write and restores
+it afterwards.
+
+Visible side effects:
+
+- The edit/play link indicator in LUNA briefly turns off while a write runs.
+- LUNA's numeric loop start and stop readout can show the edited note for a
+  single frame. The loop itself and the playhead stay unchanged.
+
+## Loops drawn on the Drum Programmer ruler
+
+**Affects:** creating or resizing a loop on the Drum Programmer ruler (since
+0.5.0).
+
+Writing only the loop start and stop through the SDK does not give LUNA a valid
+loop while the edit and play selections are linked. Drum Programmer first sets
+LUNA's timeline selection to the range, then writes the loop. As a result,
+drawing a loop on the ruler also sets LUNA's timeline selection to that range.
+
+## Controller events (CC and aftertouch)
+
+**Affects:** controller lanes and cymbal chokes via aftertouch (deferred).
+
+The SDK can read, add and move existing controller events in a MIDI clip, but
+it cannot delete or replace a single one. Editing controller data in place is
+therefore not possible without leaving stale events behind. Controller lanes
+and aftertouch-based cymbal chokes are deferred until the SDK supports this.
+Cymbal chokes use choke articulations and note length instead.
