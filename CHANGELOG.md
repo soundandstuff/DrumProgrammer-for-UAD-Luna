@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
 ### Added
 
 - **MIDI Import with Auto-Remap** opens Type 0 and Type 1 files from the map

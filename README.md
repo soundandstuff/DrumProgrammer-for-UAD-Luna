@@ -358,6 +358,13 @@ the current scope. With both effects at zero, hits return to their base
 timing and velocity, including manual edits. Where scopes overlap, the last
 matching setting in the saved order wins for each effect.
 
+## LUNA SDK limitations
+
+Some behaviour depends on what the LUNA Builder SDK supports today, such as
+how loops are written and why controller lanes are not available yet. See
+[docs/sdk-limitations.md](docs/sdk-limitations.md) for each case and its
+effect.
+
 ## Local development
 
 Use Git and Node.js 24 with npm. From the project root, fetch the prebuilt
