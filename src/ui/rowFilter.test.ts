@@ -3,7 +3,7 @@ import { getBuiltInMap } from '../domain/builtInMaps';
 import { instrumentOf } from '../domain/instruments';
 import { drumMapEntry } from '../domain/mapParser';
 import { parseRowLayout } from '../domain/rowLayout';
-import { layoutRows, resetRowOrder, rowMove, visibleRows } from './rowFilter';
+import { applyRowMove, layoutRows, resetRowOrder, rowMove, visibleRows, type MoveCommand } from './rowFilter';
 
 it('groups articulations by instrument and retains numbered drums and cymbals', () => {
   const group = (name: string) => instrumentOf(drumMapEntry(name, 'C3', 60));
@@ -64,4 +64,56 @@ it('resets only the active order and keeps collapsed groups', () => {
   expect(reset).toEqual({ ...layout, groupOrder: [], childOrder: {} });
   expect(resetRowOrder(reset)).toBe(reset);
   expect(resetRowOrder({ ...layout, grouped: false })).toEqual({ ...layout, grouped: false, flatOrder: [] });
+});
+
+it('applies row-menu commands and anchored drops in flat view', () => {
+  const map = getBuiltInMap('gm')!;
+  const visible = visibleRows(map, [51, 49, 42, 38, 36].map(pitch => ({ pitch })));
+  const layout = parseRowLayout(null);
+  const rows = layoutRows(map, visible, layout);
+  const run = (index: number, command: MoveCommand) =>
+    layoutRows(map, visible, applyRowMove(layout, rows, rows[index], command)).map(row => row.pitch);
+
+  expect(run(2, 'Move Up')).toEqual([51, 42, 49, 38, 36]);
+  expect(run(2, 'Move Down')).toEqual([51, 49, 38, 42, 36]);
+  expect(run(2, 'Move to Top')).toEqual([42, 51, 49, 38, 36]);
+  expect(run(2, 'Move to Bottom')).toEqual([51, 49, 38, 36, 42]);
+  expect(run(3, { before: rows[1].key })).toEqual([51, 38, 49, 42, 36]);
+  expect(run(1, { before: rows[4].key })).toEqual([51, 42, 38, 49, 36]);
+  expect(run(1, { before: undefined })).toEqual([51, 42, 38, 36, 49]);
+  expect(applyRowMove(layout, rows, rows[0], 'Move Up')).toBe(layout);
+});
+
+it('applies menu commands and drops within grouped boundaries', () => {
+  const map = getBuiltInMap('gm')!;
+  const visible = visibleRows(map, [51, 46, 44, 42, 38].map(pitch => ({ pitch })));
+  const layout = { ...parseRowLayout(null), grouped: true };
+  // Ride 51, Hi-Hat [46, 44, 42], Snare 38
+  const rows = layoutRows(map, visible, layout);
+  const group = (key: string) => rows.find(row => row.children && row.key === key)!;
+  const apply = (source: typeof rows[number], command: MoveCommand) => applyRowMove(layout, rows, source, command);
+  const pitch = (midi: number) => rows.find(row => row.pitch === midi)!;
+  const [open, pedal, closed, snare] = [46, 44, 42, 38].map(pitch);
+  const hats = (source: typeof rows[number], command: MoveCommand) => apply(source, command).childOrder['hi-hat'];
+
+  expect(hats(pedal, 'Move Up')).toEqual([pedal.key, open.key, closed.key]);
+  expect(hats(closed, 'Move to Top')).toEqual([closed.key, open.key, pedal.key]);
+  expect(hats(closed, { before: open.key })).toEqual([closed.key, open.key, pedal.key]);
+  expect(hats(open, { before: closed.key })).toEqual([pedal.key, open.key, closed.key]);
+  expect(hats(open, { before: undefined })).toEqual([pedal.key, closed.key, open.key]);
+  expect(apply(open, 'Move Up')).toBe(layout);
+  expect(apply(closed, 'Move Down')).toBe(layout);
+  expect(apply(open, { before: snare.key })).toBe(layout);
+
+  const [ride, hihat, snareGroup] = ['ride', 'hi-hat', 'snare'].map(group);
+  expect(apply(snareGroup, 'Move Up').groupOrder).toEqual(['ride', 'snare', 'hi-hat']);
+  expect(apply(ride, 'Move Down').groupOrder).toEqual(['hi-hat', 'ride', 'snare']);
+  expect(apply(snareGroup, 'Move to Top').groupOrder).toEqual(['snare', 'ride', 'hi-hat']);
+  expect(apply(ride, 'Move to Bottom').groupOrder).toEqual(['hi-hat', 'snare', 'ride']);
+  expect(apply(snareGroup, { before: hihat.key }).groupOrder).toEqual(['ride', 'snare', 'hi-hat']);
+  expect(apply(ride, { before: snareGroup.key }).groupOrder).toEqual(['hi-hat', 'ride', 'snare']);
+  expect(apply(ride, { before: undefined }).groupOrder).toEqual(['hi-hat', 'snare', 'ride']);
+  expect(apply(ride, { before: pedal.key })).toBe(layout);
+  expect(layoutRows(map, visible, apply(ride, { before: undefined })).map(row => row.pitch ?? row.name))
+    .toEqual(['Hi-Hat', 46, 44, 42, 'Snare', 38, 'Ride', 51]);
 });
