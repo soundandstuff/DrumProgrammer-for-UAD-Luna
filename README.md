@@ -135,8 +135,23 @@ starts off and is saved locally.
 
 Open **Rows ▾** and turn on **Group by Instrument**. The flat view is the
 default. Each track remembers its layout across edit versions. **Hide Unused**
-and **Hide Unmapped** filter the rows before grouping. The highest visible
-pitch in each group determines its position.
+and **Hide Unmapped** filter the rows before grouping. By default, the highest
+visible pitch in each group determines its position.
+
+Drag the grip at the left of a label and release at the insertion line.
+In flat view you can move any row anywhere. In grouped view, drag a header
+to move the whole instrument, even when collapsed. Articulations move
+within their instrument. Press **Escape** to cancel a drag.
+
+Click a grip or right-click a label or header for **Move Up**, **Move Down**,
+**Move to Top** and **Move to Bottom**. You can also focus a grip and press
+**Enter**, or press **Shift+F10** on a label. Moves skip hidden rows and
+keep their saved positions. New rows appear at the end in default order.
+
+**Rows ▾ → Reset Row Order** restores the default order in the current view.
+In grouped view it resets both instruments and their articulations. The
+other view’s order and collapsed groups stay as they were. Reordering
+leaves MIDI and undo history unchanged.
 
 Click the triangle beside an instrument to collapse or expand it. With the
 triangle focused, press **Left** to collapse or **Right** to expand. Use

@@ -26,7 +26,8 @@ import { openVelocityFader } from './inlineVelocityFader';
 import { armLongPress, endLongPress, escapeFader, moveLongPress, velocitiesToSave, selectOnClick, selectOnPointerDown } from './longPressVelocity';
 import { mountTransformBar } from './transformBar';
 import { mountInstrumentLabels } from './instrumentLabels';
-import { layoutRows, visibleRows, type GridRow, type GroupRow } from './rowFilter';
+import { mountRowReorder } from './rowReorder';
+import { layoutRows, resetRowOrder, visibleRows, type GridRow, type GroupRow } from './rowFilter';
 import { beatX, dragAxis, dragDelta, dragRowOffset, followScrollLeft, hitDiamond, loopBeat, marquee, radius, rowHeight, rowPitches, rowY, xBeat, yRow, zoomScrollLeft, zoomScrollLeftAt, type DragAxis, type Point } from './gridMath';
 
 type Owner = 'grid' | 'velocity' | 'slider' | 'rename';
@@ -139,7 +140,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   let layout = adapter.rowLayout;
   const rowsMenu = mountPopover(document.getElementById('rows-menu')!, options.signal);
   const grouped = rowsMenu.panel.querySelector('input')!;
-  const [collapseAll, expandAll] = rowsMenu.panel.querySelectorAll('button');
+  const [collapseAll, expandAll, resetOrder] = rowsMenu.panel.querySelectorAll('button');
 
   // Layout writes run one at a time, and each change builds on the newest requested layout,
   // so quick successive changes cannot overwrite each other.
@@ -152,6 +153,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       grouped.checked = latestLayout().grouped;
       return;
     }
+    reorder.cancel();
     const pending = { track: trackId, layout: next };
     pendingLayout = pending;
     const saving = layoutWrite.then(async () => {
@@ -166,6 +168,33 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     layoutWrite = saving;
     if (runningQueued) queuedEdit = saving;
   }
+
+  let rowMapId: typeof engine.activeMapId;
+  let rowContext: { map: typeof engine.activeMap; filtered: ReturnType<typeof visibleRows> } | undefined;
+  function canReorder() {
+    return !!trackId && trackId === adapter.trackId && rowMapId === engine.activeMapId &&
+      !engine.pendingPlan && (!blocking() || pendingRowActions());
+  }
+
+  function changeOrder(change: (base: typeof layout, current: GridRow[]) => typeof layout) {
+    if (!canReorder()) return;
+    const track = trackId;
+    const mapId = rowMapId;
+    const grouped = latestLayout().grouped;
+    const apply = () => {
+      const base = latestLayout();
+      if (!canReorder() || track !== adapter.trackId || mapId !== engine.activeMapId ||
+          grouped !== base.grouped || !rowContext?.map) return;
+      const next = change(base, layoutRows(rowContext.map, rowContext.filtered, base));
+      if (next !== base) saveLayout(next);
+    };
+    if (!afterRowStep(apply)) apply();
+  }
+
+  resetOrder.addEventListener('click', () => {
+    changeOrder(resetRowOrder);
+    rowsMenu.close();
+  }, options);
 
   function collapse(groups: GroupRow[], closed: boolean) {
     if (trackId === adapter.trackId && afterRowStep(() => collapse(groups, closed))) return;
@@ -343,6 +372,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const mixDisabled = disabled || !!engine.pendingPlan;
     rowsMenu.trigger.disabled = grouped.disabled = mixDisabled;
     collapseAll.disabled = expandAll.disabled = mixDisabled || !layout.grouped;
+    resetOrder.disabled = mixDisabled || resetRowOrder(layout) === layout;
+    if (mixDisabled && !canReorder()) reorder.cancel();
     clearMix.disabled = mixDisabled || !engine.hasRowMix;
     for (const button of labels.querySelectorAll<HTMLButtonElement>('.row-mix')) button.disabled = mixDisabled;
     selectMenu(disabled);
@@ -502,6 +533,8 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return ids;
     }),
     (group, closed) => collapse([group], closed), editMix);
+
+  const reorder = mountRowReorder(labels, main, options.signal, canReorder, changeOrder);
 
   function clearPreview() {
     previewBeats = undefined;
@@ -1148,6 +1181,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     layout = adapter.rowLayout;
     grouped.checked = layout.grouped;
     rows = layoutRows(map, filtered, layout);
+    rowMapId = engine.activeMapId;
+    rowContext = { map, filtered };
+    reorder.update(rows, JSON.stringify([trackId, adapter.playlistId, map, layout, filtered]));
     canvas.title = '';
     const indices = new Map<number, number>();
     expanded = [];

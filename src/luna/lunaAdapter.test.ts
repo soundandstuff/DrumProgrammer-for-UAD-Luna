@@ -1,3 +1,4 @@
+import { resetRowOrder, rowMove, layoutRows, visibleRows } from '../ui/rowFilter';
 import { smf } from '../../tests/smf';
 import { parseMidiFile, planMidiImport } from '../domain/midiImport';
 import { buildMidiFile } from '../domain/midiExport';
@@ -1287,7 +1288,11 @@ it('shares row layout across reloads on one track without editing the document, 
   const before = structuredClone(engine.document);
   const notes = structuredClone(mock.value(midi.path, 'row_data'));
   const undo = [...mock.undoEntries('s')];
-  const layout = { ...adapter.rowLayout, grouped: true, collapsed: ['snare'] };
+  const map = getBuiltInMap('gm')!;
+  const initial = { ...adapter.rowLayout, grouped: true, collapsed: ['snare'] };
+  const rows = layoutRows(map, visibleRows(map, [{ pitch: 42 }, { pitch: 38 }]), initial);
+  const layout = rowMove(rows, 0).move(initial, 1);
+  expect(layout.groupOrder).toEqual(['snare', 'hi-hat']);
   await adapter.setRowLayout(layout);
   expect(engine.document).toEqual(before);
   expect(session.storage.context('drum-programmer').value('kit', 'state').value).toBeUndefined();
@@ -1302,11 +1307,14 @@ it('shares row layout across reloads on one track without editing the document, 
   expect(other.rowLayout).toEqual(layout);
   const refresh = vi.fn();
   const stop = other.subscribeView(refresh, console.error);
-  await adapter.setRowLayout({ ...layout, collapsed: [] });
+  await adapter.setRowLayout(resetRowOrder(layout));
   await mock.settled();
   await secondClient.settled();
   expect(refresh).toHaveBeenCalled();
-  expect(other.rowLayout.collapsed).toEqual([]);
+  expect(other.rowLayout).toEqual(initial);
+  expect(engine.document).toEqual(before);
+  expect(mock.value(midi.path, 'row_data')).toEqual(notes);
+  expect(mock.undoEntries('s')).toEqual(undo);
   stop();
   mock.addTrack('s', 'second', { trackType: 'instrument' });
   mock.selectTrack('s', 'second');

@@ -9,6 +9,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Grouped drum rows** lets you collapse instruments into summary lanes,
   select a whole group, and move or copy hits in time while keeping their
   articulations. Each track remembers its layout.
+- Drag row grips or use the row menu to move flat rows, whole instruments
+  or articulations within an instrument. **Reset Row Order** restores the
+  default order for the current view.
 
 ## [0.5.0] - 2027-01-01
 
