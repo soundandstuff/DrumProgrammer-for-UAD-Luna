@@ -1281,3 +1281,37 @@ it.each([0, 1])('imports Type %i with local decisions and native row mix', async
   await engine.clearRowMix();
   expect(enabled()).toEqual([true, true, false, true]);
 });
+
+it('shares row layout across reloads on one track without editing the document, MIDI or undo', async () => {
+  const { adapter, session, mock, midi, engine } = await setup();
+  const before = structuredClone(engine.document);
+  const notes = structuredClone(mock.value(midi.path, 'row_data'));
+  const undo = [...mock.undoEntries('s')];
+  const layout = { ...adapter.rowLayout, grouped: true, collapsed: ['snare'] };
+  await adapter.setRowLayout(layout);
+  expect(engine.document).toEqual(before);
+  expect(session.storage.context('drum-programmer').value('kit', 'state').value).toBeUndefined();
+  expect(mock.value(midi.path, 'row_data')).toEqual(notes);
+  expect(mock.undoEntries('s')).toEqual(undo);
+
+  const secondClient = await Luna.connect({ port_: mock.port() });
+  onTestFinished(() => secondClient.close());
+  const other = new LunaAdapter(await secondClient.session());
+  onTestFinished(() => other.dispose());
+  await other.start();
+  expect(other.rowLayout).toEqual(layout);
+  const refresh = vi.fn();
+  const stop = other.subscribeView(refresh, console.error);
+  await adapter.setRowLayout({ ...layout, collapsed: [] });
+  await mock.settled();
+  await secondClient.settled();
+  expect(refresh).toHaveBeenCalled();
+  expect(other.rowLayout.collapsed).toEqual([]);
+  stop();
+  mock.addTrack('s', 'second', { trackType: 'instrument' });
+  mock.selectTrack('s', 'second');
+  await mock.settled();
+  await secondClient.settled();
+  await vi.waitFor(() => expect(other.trackId).toBe('second'));
+  expect(other.rowLayout.grouped).toBe(false);
+});

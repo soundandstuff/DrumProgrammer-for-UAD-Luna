@@ -131,6 +131,31 @@ into a free gap to create a clip. To keep each copy on its original row,
 enable **Lock drag copies to their lane** in **⚙ Settings**. This setting
 starts off and is saved locally.
 
+## Grouped drum rows
+
+Open **Rows ▾** and turn on **Group by Instrument**. The flat view is the
+default. Each track remembers its layout across edit versions. **Hide Unused**
+and **Hide Unmapped** filter the rows before grouping. The highest visible
+pitch in each group determines its position.
+
+Click the triangle beside an instrument to collapse or expand it. With the
+triangle focused, press **Left** to collapse or **Right** to expand. Use
+**Collapse All** or **Expand All** in **Rows ▾** to change all visible groups.
+Click an instrument name to select its editable hits. **Shift-click** adds
+them to the selection.
+
+A collapsed group shows one summary lane and keeps its selected hits.
+Hover over a hit to see its articulation. Click, Shift-click or drag a
+selection box to select hits. You can still edit velocity and see muted
+hits. Dragging a selection that includes a summary hit changes only timing.
+**Option/Alt-drag** copies each hit on its original articulation.
+
+Double-click the summary lane in **Select**, or click it in **Draw**, to
+expand without writing a hit. Draw reveals unused mapped rows and keeps
+groups collapsed until you expand them. Expand a group to use its row
+mute and solo buttons or change a hit’s articulation with **Option/Alt+Up/Down**.
+These keys skip collapsed groups.
+
 ## New Drum Clip
 
 Choose **1, 2, 4 or 8 bars** starting at the playhead’s bar (default **2**),

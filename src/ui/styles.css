@@ -161,6 +161,9 @@ main {
   background: transparent;
   opacity: 0.55;
 }
+.instrument.group { background: var(--luna-list-color-selected-row); }
+.instrument.group button { cursor: pointer; opacity: 1; }
+.instrument.group .instrument-name { text-align: left; }
 .instrument .instrument-reset { opacity: 0.8; }
 .instrument .instrument-name {
   display: block;
@@ -542,7 +545,7 @@ header button:disabled { opacity: 0.5; cursor: default; }
   border-top: 1px solid var(--luna-list-color-border);
 }
 #select-menu .popover > button { text-align: center; background: var(--luna-list-color-list-body); }
-#settings .popover { width: max-content; }
+#rows-menu .popover, #settings .popover { width: max-content; }
 #map-actions .popover { width: 242px; }
 .midi-export label:has(select) { display: grid; margin-bottom: 6px; }
 .midi-export select { min-width: 0; width: 100%; }
