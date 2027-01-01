@@ -38,6 +38,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The loop ruler band and grid shading stay visible after articulation
+  changes when LUNA reports an empty loop range.
 - The loop ruler, grid shading and stopped playhead no longer jump to the
   edited hit during articulation changes and other MIDI edits in LUNA.
 - Row Mute & Solo applies in LUNA to hits added or moved directly there.

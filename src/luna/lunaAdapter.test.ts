@@ -140,7 +140,7 @@ it('seeks in session ticks without moving the subscribed loop range', async () =
   stop();
 });
 
-it('keeps the loop and stopped playhead stable during linked articulation edits', async () => {
+it('keeps the loop and stopped playhead stable during and after linked articulation edits', async () => {
   const { adapter, engine, session, midi } = await setup([46]);
   const transport = session.transport, beat = Luna.TICKS_PER_BEAT;
   const hit = engine.getRenderedNotes()[0];
@@ -164,12 +164,24 @@ it('keeps the loop and stopped playhead stable during linked articulation edits'
     changed.mockClear();
   });
 
+  const load = vi.spyOn(session.client.store, 'load');
   const pitches = new Map([[hit.id, 42]]);
   await engine.applyNoteEdit('Change articulation', { kind: 'articulation', pitches }, adapter.clipBounds);
   expect(midi.deleteNotes).toHaveBeenCalledOnce();
   expect(changed).toHaveBeenCalled();
   expect(adapter.loopRange).toEqual(loop);
   expect(adapter.playheadBeats).toBe(0);
+  // With playback stopped, the last push after the edit can be an empty selection.
+  await transport.setLoop(hit.tick, hit.tick);
+  await session.client.settled();
+  expect(transport.loopStop.value).toBe(hit.tick);
+  expect(adapter.loopRange).toEqual(loop);
+  expect(load).toHaveBeenCalledWith(session.path, {
+    children: false, commands: false, propfilter: ['loop_start', 'loop_stop', 'looping'],
+  });
+  await transport.looping.set(false);
+  expect(adapter.loopRange).toEqual({ ...loop, active: false });
+  await transport.looping.set(true);
   await transport.setLoop(beat, 8 * beat);
   expect(adapter.loopRange).toEqual({ ...loop, startBeats: 1 });
   stop();

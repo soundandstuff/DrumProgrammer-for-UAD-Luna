@@ -165,6 +165,7 @@ export class LunaAdapter {
   private stops: (() => void)[] = [];
   private disposed = false;
   private writing?: { loop: { active: boolean; startTick: number; stopTick: number }; stoppedTick?: number };
+  private loopFallback?: { startTick: number; stopTick: number };
   private transportListeners = new Map<() => void, () => void>();
   private revision?: string;
   private history = new Set<string>();
@@ -435,8 +436,22 @@ export class LunaAdapter {
     };
   }
 
-  private endWrite() {
-    this.writing = undefined;
+  private async endWrite() {
+    const { client, path } = this.session;
+    try {
+      await client.settled();
+      await client.store.load(path, {
+        children: false, commands: false, propfilter: ['loop_start', 'loop_stop', 'looping'],
+      });
+      await client.settled();
+    } catch (error) {
+      this.report(error);
+    } finally {
+      // An empty linked selection can arrive even after the host read.
+      const loop = this.writing?.loop;
+      this.loopFallback = loop && loop.stopTick > loop.startTick ? loop : undefined;
+      this.writing = undefined;
+    }
     this.changed();
     // A genuine host change may already have sent its last push during the write.
     this.notifyTransport();
@@ -449,12 +464,17 @@ export class LunaAdapter {
   }
 
   private get loopTicks() {
+    if (this.writing) return this.writing.loop;
     const { looping, loopStart, loopStop } = this.session.transport;
-    return this.writing?.loop ?? {
-      active: looping.value === true,
-      startTick: loopStart.value ?? 0,
-      stopTick: loopStop.value ?? 0,
-    };
+    const active = looping.value === true;
+    const startTick = loopStart.value ?? 0, stopTick = loopStop.value ?? 0;
+    const fallback = this.loopFallback;
+    if (fallback) {
+      if (stopTick <= startTick) return { ...fallback, active };
+      if (startTick !== fallback.startTick || stopTick !== fallback.stopTick)
+        this.loopFallback = undefined;
+    }
+    return { active, startTick, stopTick };
   }
 
   get loopRange() {
@@ -467,6 +487,7 @@ export class LunaAdapter {
     const startTick = Math.max(0, Math.round(startBeats * beat));
     const stopTick = Math.max(0, Math.round(stopBeats * beat));
     await this.session.transport.setLoop(startTick, stopTick);
+    this.loopFallback = undefined;
     if (this.writing) {
       Object.assign(this.writing.loop, { startTick, stopTick });
       this.notifyTransport();
@@ -962,7 +983,7 @@ export class LunaAdapter {
       }
       throw new Error('Could not create drum clip. ' + (error instanceof Error ? error.message : error));
     } finally {
-      this.endWrite();
+      await this.endWrite();
     }
   }
 
@@ -1057,7 +1078,7 @@ export class LunaAdapter {
         await this.variantStore.activate(doc.trackId, previous);
       throw error;
     } finally {
-      this.endWrite();
+      await this.endWrite();
     }
   }
 
