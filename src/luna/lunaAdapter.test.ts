@@ -1621,6 +1621,57 @@ it.each(['late MIDI', 'multiple chunks'])(
     expect(before).not.toEqual(after);
   });
 
+it('omits the linked choke from MIDI export while its parent is individually muted', async () => {
+  const ctx = await setup([49]);
+  const { engine, midi } = ctx;
+  await chokePair(ctx);
+  const exported = () => buildMidiFile({ notes: engine.getRenderedNotes(), trackName: 'Drums',
+    sourceMap: getBuiltInMap('ml-drums')! }).exportedCount;
+  await engine.toggleRowMute(49);
+  expect(exported()).toBe(2);
+  await engine.clearRowMix();
+  await midi.setMuted([midi.notes.items[0]], true);
+  await flushSync(ctx);
+  expect(exported()).toBe(0);
+  await midi.setMuted([midi.notes.items[0]], false);
+  await flushSync(ctx);
+  expect(exported()).toBe(2);
+});
+
+it.each(['Quantize', 'Humanize'])('refuses %s when it moves a linked choke past the clip end', async kind => {
+  const ctx = await setup([49]);
+  const { adapter, engine, midi, mock, session } = ctx;
+  await engine.setInitialSourceMap('ml-drums');
+  const parent = engine.document.notes[0].id;
+  const length = adapter.clipBounds.get(ctx.clip.id)!.lengthBeats;
+  // Place the parent so that Quantize to a whole beat moves it later.
+  await engine.moveNotes([parent], 0.3, adapter.clipBounds);
+  const offset = length - 0.6 - 0.25;
+  await engine.applyExpression('Choke', { kind: 'choke', noteIds: [parent],
+    options: { method: 'auto', unit: 'grid', value: offset } }, adapter.clipBounds);
+  const before = structuredClone(midi.notes.items), doc = engine.document;
+  const store = session.storage.context('drum-programmer');
+  const saved = store.value('kit', 'state').value;
+  mock.transactions.length = 0;
+  for (const seed of kind === 'Quantize' ? [0] : [1, 2, 3, 4, 5, 6, 7, 8]) {
+    const humanize = { seed, maxOffsetBeats: 0.5, maxVelocityChange: 0 };
+    if (kind === 'Humanize') {
+      const preview = engine.previewHumanize(humanize);
+      if (preview[0].startBeats <= 0.9) continue;
+    }
+    const edit = kind === 'Quantize' ? engine.setQuantize({ gridBeats: 1, strength: 1, swing: 0 })
+      : engine.setHumanize(humanize);
+    await expect(edit).rejects.toThrow(/clip end/);
+    break;
+  }
+  expect(mock.transactions).toEqual([]);
+  expect(midi.notes.items).toEqual(before);
+  expect(engine.document).toEqual(doc);
+  expect(store.value('kit', 'state').value).toEqual(saved);
+  await engine.setQuantize({ gridBeats: 0.5, strength: 1, swing: 0 });
+  expect(midi.notes.items.map(n => n.startTick / Luna.TICKS_PER_BEAT)).toEqual([0.5, length - 0.35]);
+});
+
 it('cuts the linked choke with its parent and pastes a new pair', async () => {
   const { adapter, engine } = await setup([49]);
   await engine.setInitialSourceMap('ml-drums');

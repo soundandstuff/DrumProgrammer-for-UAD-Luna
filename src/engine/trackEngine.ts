@@ -75,7 +75,10 @@ export function render(doc: Document) {
     for (const child of rendered) {
       if (!child.link) continue;
       const parent = byId.get(child.link.parentId);
-      if (parent) child.muted = child.ownMuted || parent.muted || rowMuted.has(child.pitch);
+      if (parent) {
+        child.muted = child.ownMuted || parent.muted || rowMuted.has(child.pitch);
+        child.ownMuted = child.ownMuted || parent.ownMuted;
+      }
     }
   }
   return rendered;
@@ -225,8 +228,12 @@ export class TrackEngine {
     if (!map) throw new Error('Unknown source map');
     const ids = new Map(map.entries.map(entry => [entry.midi, entry.articulationId]));
     const current = this.getRenderedNotes();
+    // Store only each note's own mute; a linked choke inherits its parent's mute when rendered.
+    const independent = this.doc.notes.some(n => n.link)
+      ? render({ ...this.doc, transforms: [], notes: this.doc.notes.map(({ link, ...n }) => n) })
+      : current;
     const notes = this.doc.notes.map((note, i) => ({
-      ...note, originalMidi: current[i].pitch, userMuted: current[i].ownMuted,
+      ...note, originalMidi: current[i].pitch, userMuted: independent[i].ownMuted,
       articulationId: ids.get(current[i].pitch) ?? null,
     }));
     await this.edit('Set source map', {

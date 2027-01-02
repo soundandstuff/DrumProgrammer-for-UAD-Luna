@@ -23,6 +23,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- MIDI export omits a linked choke when its parent is individually muted
+  or muted by remapping.
+- Quantize, Humanize and other edits stop without writing anything if they
+  would move a linked choke to or past the end of its clip.
 - After undoing an unmute of a hit muted by remapping, switching to a map
   that supports the hit makes it audible again.
 - Undoing or redoing a row mute or solo no longer adds a new
