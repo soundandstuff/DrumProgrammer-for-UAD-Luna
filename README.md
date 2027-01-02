@@ -230,11 +230,37 @@ require the tempo map and convert to beats at each hit when applied. The
 row default uses the first selected hit’s converted length. Later tempo
 changes leave the written beat lengths intact.
 
+## Cymbal Choke
+
+Right-click selected hits and choose **Expression ▾ → Cymbal Choke…**.
+Set **After** to a grid division or 10–10000 ms (default 250 ms).
+Milliseconds require a tempo map. The preview shows the stop time on
+the grid and the method for each row. Press **Enter** to apply or
+**Escape** to cancel.
+
+- **Automatic** pairs each cymbal with its own choke, such as Crash 2
+  with Crash 2 Choke. If the map has no match, it uses **Note Length**.
+- **Choke Articulation** adds a linked hit and leaves the original duration
+  intact. Use **Choke by** to choose a specific sound, such as a closed
+  hi-hat to stop an open one.
+- **Note Length** only shortens hits. The instrument must respond to note-off.
+  For other drums, choose this method or pick an explicit **Choke by** sound.
+
+Chokes at or beyond the clip end or the next strike of the same cymbal
+on the same channel are skipped. Reapply to replace a choke. **Remove Choke**
+deletes the linked hit or restores the original duration. After a manual
+length change, use **Reset Note Length** instead.
+
+Moving, muting or deleting a parent hit affects its linked choke. Changing
+the parent’s articulation retargets an automatic choke when a match exists.
+An explicit choice stays fixed. Moving the choke alone detaches it.
+
 ## Hit clipboard and articulation
 
 - **Cmd/Ctrl+C** copies the selected hits with their audible timing and velocity.
-  **Cmd/Ctrl+X** cuts them. The panel and floating window share a private
-  clipboard. Your system clipboard stays unchanged.
+  Copy a hit and its choke together to preserve the link. A choke copied
+  alone becomes independent. **Cmd/Ctrl+X** cuts the selected hits. The panel
+  and floating window share a private clipboard. Your system clipboard stays unchanged.
 - **Cmd/Ctrl+V** and **Paste at Playhead** use the playhead position. With
   Snap on, the first hit aligns to the grid.
 - Right-click a hit or an empty spot on the grid. **Paste at Next Beat** uses

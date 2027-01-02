@@ -1,3 +1,4 @@
+import type { ChokeEdit } from './choke';
 import { editable, type Bounds, type Hit } from './noteEditing';
 import { LUNA_TICKS_PER_BEAT as beat } from './transform';
 
@@ -7,27 +8,32 @@ export type LengthInput =
   | { kind: 'drag'; deltaBeats: number }
   | { kind: 'legato' | 'reset' };
 
-export type ExpressionEdit = { kind: 'length'; noteIds: string[]; length: LengthInput };
+type LengthEdit = { kind: 'length'; noteIds: string[]; length: LengthInput };
+export type ExpressionEdit = ChokeEdit | LengthEdit;
 export type Shift = (absoluteBeat: number, ms: number) => number;
 const ticks = (beats: number) => Math.round(beats * beat);
 
 // Include incomplete note-ons as obstacles, even though they cannot be resized.
-function nextStarts(notes: readonly Hit[], bounds: Bounds) {
+export function nextStarts(notes: readonly Hit[], bounds: Bounds,
+                           group = (n: Hit) => [n.clipId, n.pitch, n.channel].join(':'),
+                           start = (n: Hit) => n.tick) {
   const following = new Map<string, number>();
   const starts = new Map<string, { tick: number; next?: number }>();
-  for (const n of [...notes].sort((a, b) => b.tick - a.tick)) {
+  const visible = notes.filter(n => {
     const clip = bounds.get(n.clipId);
-    if (!clip || n.tick < 0 || n.tick >= ticks(clip.lengthBeats)) continue;
-    const key = [n.clipId, n.pitch, n.channel].join(':');
+    return clip && n.tick >= 0 && n.tick < ticks(clip.lengthBeats);
+  });
+  for (const n of visible.sort((a, b) => start(b) - start(a))) {
+    const key = group(n), tick = start(n);
     const later = starts.get(key);
-    const next = later?.tick === n.tick ? later.next : later?.tick;
+    const next = later?.tick === tick ? later.next : later?.tick;
     if (next !== undefined) following.set(n.id, next);
-    starts.set(key, { tick: n.tick, next });
+    starts.set(key, { tick, next });
   }
   return following;
 }
 
-export function planLength(notes: readonly Hit[], { noteIds, length }: ExpressionEdit, bounds: Bounds, shift?: Shift) {
+export function planLength(notes: readonly Hit[], { noteIds, length }: LengthEdit, bounds: Bounds, shift?: Shift) {
   return prepareLength(notes, noteIds, bounds)(length, shift);
 }
 

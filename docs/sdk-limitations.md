@@ -47,10 +47,10 @@ drawing a loop on the ruler also sets LUNA's timeline selection to that range.
 
 ## Controller events (CC and aftertouch)
 
-**Affects:** controller lanes and cymbal chokes via aftertouch (deferred).
+**Affects:** controller lanes and Cymbal Choke.
 
-The SDK can read, add and move existing controller events in a MIDI clip, but
-it cannot delete or replace a single one. Editing controller data in place is
-therefore not possible without leaving stale events behind. Controller lanes
-and aftertouch-based cymbal chokes are deferred until the SDK supports this.
-Cymbal chokes use choke articulations and note length instead.
+Cymbal Choke ships with choke articulations and note length only. The SDK
+can read, add and move controller events, but cannot selectively delete
+them. Replacing or removing a polyphonic aftertouch choke would leave the
+old event in the clip, so aftertouch chokes are excluded. Controller lanes
+remain deferred.

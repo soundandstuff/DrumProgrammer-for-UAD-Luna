@@ -1361,3 +1361,26 @@ it('round-trips a muted channel 10 length edit through history and reload withou
   expect(midi.notes.items).toContainEqual(expect.objectContaining(edited));
   expect(midi.notes.items).toContainEqual(hidden);
 });
+
+it('moves a generated choke with its parent, undoes removal and remaps both hits', async () => {
+  const { adapter, engine, mock, midi, session } = await setup([49]);
+  await engine.setInitialSourceMap('ml-drums');
+  const noteIds = [engine.document.notes[0].id], beat = Luna.TICKS_PER_BEAT;
+  await engine.applyExpression('Choke', { kind: 'choke', noteIds,
+    options: { method: 'auto', unit: 'ms', value: 250 } }, adapter.clipBounds, adapter.lengthShift);
+  expect(midi.notes.items).toContainEqual(expect.objectContaining({
+    pitch: 61, startTick: 0.8 * beat, stopTick: 0.86 * beat, channel: 9, velocity: 100,
+  }));
+  await engine.moveNotes(noteIds, 0.25, adapter.clipBounds);
+  expect(midi.notes.items.find(n => n.pitch === 61)?.startTick).toBe(1.05 * beat);
+  const store = session.storage.context('drum-programmer');
+  const data = mock.value(midi.path, 'row_data'), state = store.value('kit', 'state').value;
+  await engine.applyExpression('Remove Choke', { kind: 'choke', noteIds, options: null }, adapter.clipBounds);
+  expect(midi.notes.items.map(n => n.pitch)).toEqual([49]);
+  mock.setValue(midi.path, 'row_data', data);
+  await store.set('kit', 'state', state);
+  mock.setValue(session.path, 'undo_uid', 'undo');
+  await vi.waitFor(() => expect(engine.document.notes.find(n => n.link)?.link?.parentId).toBe(noteIds[0]));
+  await engine.requestMapSwitch(getBuiltInMap('ggd-mm2')!);
+  expect(midi.notes.items.map(n => n.pitch).sort()).toEqual([58, 59]);
+});

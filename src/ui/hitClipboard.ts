@@ -1,3 +1,4 @@
+import { linkedPitch } from '../domain/choke';
 import { clipAt, editable, type ClipDraft, type PasteHit } from '../domain/noteEditing';
 import { planRemap } from '../domain/remapper';
 import { LUNA_TICKS_PER_BEAT as beat } from '../domain/transform';
@@ -21,6 +22,8 @@ export function readClipboard(): Copied[] {
         data.every(h => h && integer(h.offset) && integer(h.barIndex) && integer(h.barOffset) &&
           integer(h.channel, 15) && integer(h.pitch, 127) && integer(h.velocity, 127) && h.velocity > 0 &&
           Number.isFinite(h.durationBeats) && h.durationBeats > 0 && name(h.mapId) && name(h.trackId) &&
+          (h.sourceId === undefined || name(h.sourceId)) &&
+          (h.link === undefined || (h.link?.kind === 'choke' && name(h.link.parentId))) &&
           (h.articulationId === null || name(h.articulationId)) && typeof h.userMuted === 'boolean')) return data;
   } catch { /* Unavailable storage or invalid JSON. */ }
   return [];
@@ -36,8 +39,8 @@ export function captureHits(adapter: LunaAdapter, selected: Set<string>, save: b
   if (!source.length) throw new Error('Select editable hits first');
   const first = source[0].absolute;
   const bar = adapter.barNumber(first / beat);
-  const hits = source.map(({ absolute, durationBeats, velocity, channel, articulationId, pitch, userMuted }) => ({
-    offset: absolute - first, barIndex: adapter.barNumber(absolute / beat) - bar,
+  const hits = source.map(({ id, link, absolute, durationBeats, velocity, channel, articulationId, pitch, userMuted }) => ({
+    sourceId: id, link, offset: absolute - first, barIndex: adapter.barNumber(absolute / beat) - bar,
     barOffset: absolute - Math.round(adapter.barStartBeats(absolute / beat) * beat),
     durationBeats, velocity, channel, articulationId, pitch, userMuted, mapId: map.id, trackId,
   }));
@@ -48,9 +51,14 @@ export function captureHits(adapter: LunaAdapter, selected: Set<string>, save: b
 export function prepareDragCopy(adapter: LunaAdapter, selected: Set<string>, pitches: Map<string, number>,
                                 delta: number, draft?: ClipDraft) {
   const { hits, first, noteIds } = captureHits(adapter, selected, false);
-  const articulations = new Map(adapter.engine.activeMap.entries.map(row => [row.midi, row.articulationId]));
+  const map = adapter.engine.activeMap;
+  const original = new Map(hits.map(h => [h.sourceId, h.pitch]));
+  const articulations = new Map(map.entries.map(row => [row.midi, row.articulationId]));
   for (const [i, hit] of hits.entries()) {
-    hit.pitch = pitches.get(noteIds[i])!;
+    const parent = hit.link?.parentId;
+    hit.pitch = parent && original.has(parent)
+      ? linkedPitch(map, hit, original.get(parent)!, pitches.get(parent)!)
+      : pitches.get(noteIds[i])!;
     hit.articulationId = articulations.get(hit.pitch) ?? null;
   }
   const target = first + Math.round(delta * beat);
@@ -86,7 +94,7 @@ export function preparePaste(adapter: LunaAdapter, action: Placement, copied: Co
     position = h => start + h.offset;
   }
   const hits: PasteHit[] = copied.map(h => ({
-    absoluteTick: position(h),
+    sourceId: h.sourceId, link: h.link, absoluteTick: position(h),
     durationBeats: h.durationBeats, channel: h.channel, velocity: h.velocity,
     pitch: h.pitch, articulationId: h.articulationId, userMuted: h.userMuted,
   }));

@@ -26,6 +26,8 @@ export interface CanonicalNote {
   baseStartBeats: number;
   durationBeats: number;
   lengthEdit?: { originalBeats: number };
+  chokedByLength?: boolean;
+  link?: { parentId: string; kind: 'choke'; offsetBeats: number; offsetMs?: number; explicit?: boolean };
   baseVelocity: number;
   manualTiming?: boolean;
   exactPitch?: number;

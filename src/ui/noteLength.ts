@@ -35,12 +35,7 @@ export function lengthMenu(event: MouseEvent, signal: AbortSignal, adapter: Luna
   const [cancel, submit] = menu.querySelectorAll('button');
   const output = menu.querySelector('output')!;
   unit.options[2].disabled = !adapter.lengthShift;
-  for (const denominator of [1, 2, 4, 8, 16, 32, 64, 128]) {
-    for (const [suffix, factor] of [['', 1], [' triplet', 2 / 3], [' dotted', 1.5]] as const) {
-      const beats = 4 / denominator * factor;
-      grid.add(new Option('1/' + denominator + suffix, String(beats), false, beats === step));
-    }
-  }
+  fillGrid(grid, step);
 
   function update() {
     const set = mode.value === 'set', scale = mode.value === 'scale';
@@ -84,4 +79,13 @@ export function lengthMenu(event: MouseEvent, signal: AbortSignal, adapter: Luna
   open();
   update();
   return menu;
+}
+
+export function fillGrid(grid: HTMLSelectElement, step: number) {
+  for (const denominator of [1, 2, 4, 8, 16, 32, 64, 128]) {
+    for (const [suffix, factor] of [['', 1], [' triplet', 2 / 3], [' dotted', 1.5]] as const) {
+      const beats = 4 / denominator * factor;
+      grid.add(new Option('1/' + denominator + suffix, String(beats), false, beats === step));
+    }
+  }
 }
