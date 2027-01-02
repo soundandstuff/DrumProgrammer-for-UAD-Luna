@@ -317,3 +317,24 @@ it('moves row mute and solo with notes matched by alias or redirected decisions'
   expect(engine.getRenderedNotes().map(n => [n.pitch, n.muted])).toEqual([[38, false], [49, true]]);
   expect(engine.rowMix).toEqual({ muted: [49], solo: [38] });
 });
+
+it('restores a remap mute when host undo reverts a host unmute', async () => {
+  const engine = new TrackEngine();
+  const gm = getBuiltInMap('gm')!;
+  const hit = { id: 'a', clipId: 'c', pitch: 36, channel: 9, muted: false, startBeats: 0, velocity: 90, durationBeats: 0.1 };
+  engine.loadFromClips('kit', [hit], gm);
+  const target = { ...gm, id: 'no-kick', entries: gm.entries.filter(e => e.articulationId !== 'kick') };
+  const [group] = await engine.requestMapSwitch(target);
+  await engine.applyUnmatchedDecisions([{ targetMapId: target.id, source: group.source, decision: { kind: 'mute' } }]);
+  expect(engine.getRenderedNotes()[0]).toMatchObject({ pitch: 36, muted: true });
+
+  engine.loadFromClips('kit', [{ ...hit, muted: false }], target);
+  expect(engine.getRenderedNotes()[0].muted).toBe(false);
+  engine.loadFromClips('kit', [{ ...hit, muted: true }], target);
+  expect(engine.getRenderedNotes()[0].muted).toBe(true);
+  expect(engine.document.notes[0].userMuted).toBe(false);
+
+  await engine.requestMapSwitch(gm);
+  expect(engine.getRenderedNotes()[0].muted).toBe(false);
+  expect(engine.document.notes[0].userMuted).toBe(false);
+});
