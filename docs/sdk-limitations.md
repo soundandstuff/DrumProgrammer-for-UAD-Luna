@@ -16,15 +16,27 @@ Redo. Drum Programmer therefore checks the saved row controls against the
 current note mutes without writing MIDI or session storage. Only edits in
 Drum Programmer apply the row mix to new hits.
 
-## Linked choke mute and undo
+## Linked choke mute
+
+**Affects:** the mute state of a linked choke note when the parent hit is
+muted or unmuted directly in LUNA, and undo and redo of row mute and solo
+while a linked choke is present.
 
 LUNA stores mute on individual MIDI notes. The SDK has no parent–choke
-link and reports external edits after they happen. Drum Programmer can
-mute both notes together with its row controls. When you mute or unmute
-the parent in LUNA, Drum Programmer updates the linked choke in a separate
-undo step on the focused track. It skips this update during undo and redo
-to preserve redo history. Undoing just the follow-up edit can therefore
-leave the two notes with different mute states in LUNA.
+link and reports external edits only after they happen. History changes
+can arrive before the restored MIDI, sometimes in several updates, and the
+SDK gives no signal that the last update has arrived. A follow-up write
+from Drum Programmer could therefore add an undo step and clear Redo.
+
+Drum Programmer writes the linked choke mute only as part of an edit made
+in Drum Programmer, such as row mute or solo, applying or removing a
+choke, or another edit that changes the parent's mute. It never writes
+linked mute changes while syncing with LUNA. If you mute or unmute the
+parent directly in LUNA, the choke note in LUNA keeps its own mute state.
+Drum Programmer still draws the choke as muted whenever its parent is
+muted, without changing MIDI. To bring the choke note in LUNA back in
+line with its parent, toggle the parent's row mute or solo in Drum
+Programmer, or mute and unmute the choke note in LUNA.
 
 ## Note Length handles and timing
 

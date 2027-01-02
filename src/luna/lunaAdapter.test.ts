@@ -1538,22 +1538,88 @@ it('moves a generated choke with its parent, undoes removal and remaps both hits
   expect(midi.notes.items.map(n => n.pitch).sort()).toEqual([58, 59]);
 });
 
-it('writes linked mutes for row controls and external parent mute changes', async () => {
-  const { adapter, engine, midi } = await setup([49]);
+async function chokePair(ctx: Awaited<ReturnType<typeof setup>>) {
+  const { adapter, engine } = ctx;
   await engine.setInitialSourceMap('ml-drums');
-  const noteIds = [engine.document.notes[0].id];
-  await engine.applyExpression('Choke', { kind: 'choke', noteIds,
+  await engine.applyExpression('Choke', { kind: 'choke', noteIds: [engine.document.notes[0].id],
     options: { method: 'auto', unit: 'grid', value: 0.25 } }, adapter.clipBounds);
+  expect(ctx.midi.notes.items.map(n => n.pitch)).toEqual([49, 61]);
+}
+
+it('writes linked choke mutes on row mute, and shows external parent mutes read-only', async () => {
+  const ctx = await setup([49]);
+  const { engine, midi, mock } = ctx;
+  await chokePair(ctx);
   const states = () => midi.notes.items.map(n => n.muted);
   await engine.toggleRowMute(49);
   expect(states()).toEqual([true, true]);
+  await engine.toggleRowMute(49);
+  expect(states()).toEqual([false, false]);
+  await engine.toggleRowMute(61);
+  expect(states()).toEqual([false, true]);
+  await engine.toggleRowMute(61);
+  expect(states()).toEqual([false, false]);
   await engine.clearRowMix();
   expect(states()).toEqual([false, false]);
+
+  // Muting the parent directly in LUNA leaves the choke note as it is in LUNA.
+  mock.transactions.length = 0;
   for (const muted of [true, false]) {
     await midi.setMuted([midi.notes.items[0]], muted);
-    await vi.waitFor(() => expect(states()).toEqual([muted, muted]));
+    await flushSync(ctx);
+    expect(states()).toEqual([muted, false]);
+    expect(engine.getRenderedNotes().map(n => n.muted)).toEqual([muted, muted]);
   }
+  expect(mock.transactions).toEqual([]);
 });
+
+type Rows = { row_ids: number[]; enabled: boolean[] };
+it.each(['late MIDI', 'multiple chunks'])(
+  'keeps row mute undo and redo with a linked choke read-only with %s', async scenario => {
+    const ctx = await setup([49]);
+    const { mock, session, midi, engine } = ctx;
+    const path = session.storage.context('drum-programmer').path + '/kit';
+    const data = (): Rows => structuredClone(mock.value(midi.path, 'row_data')) as Rows;
+    await chokePair(ctx);
+    const before = mock.value(path, 'state'), unmuted = data();
+    await engine.toggleRowMute(49);
+    expect(midi.notes.items.map(n => n.muted)).toEqual([true, true]);
+    const after = mock.value(path, 'state'), muted = data();
+    mock.transactions.length = 0;
+
+    // MockEngine doesn't replay transactions. Storage can still describe the muted row.
+    async function history(undo: boolean, state: unknown) {
+      mock.setValue(session.path, 'can_redo', undo);
+      mock.setValue(session.path, 'undo_uid', undo ? 'before-mute' : 'after-mute');
+      mock.setValue(path, 'state', state);
+      await flushSync(ctx);
+    }
+    async function restore(rows: Rows, flags: boolean[]) {
+      mock.setValue(midi.path, 'row_data', rows);
+      await flushSync(ctx);
+      expect(mock.transactions).toEqual([]);
+      expect(midi.notes.items.map(n => n.muted)).toEqual(flags);
+      expect(engine.getRenderedNotes().map(n => n.muted)).toEqual(flags);
+      expect(engine.rowMix.muted).toEqual(flags[0] ? [49] : []);
+      expect(engine.document.notes.some(n => n.link)).toBe(true);
+    }
+    // One chunk restores the mute flag of a single note, matched by row id.
+    const chunk = (rows: Rows, source: Rows, ids: number[]) => {
+      const out = structuredClone(rows);
+      out.row_ids.forEach((id, i) => {
+        if (ids.includes(id)) out.enabled[i] = source.enabled[source.row_ids.indexOf(id)];
+      });
+      return out;
+    };
+
+    await history(true, after);
+    if (scenario === 'multiple chunks') await restore(chunk(muted, unmuted, [1, 2]), [false, true]);
+    await restore(unmuted, [false, false]);
+    await history(false, after);
+    if (scenario === 'multiple chunks') await restore(chunk(unmuted, muted, [3, 4]), [false, true]);
+    await restore(muted, [true, true]);
+    expect(before).not.toEqual(after);
+  });
 
 it('cuts the linked choke with its parent and pastes a new pair', async () => {
   const { adapter, engine } = await setup([49]);

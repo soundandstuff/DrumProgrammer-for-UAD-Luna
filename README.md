@@ -263,8 +263,11 @@ length change, use **Reset Note Length** instead.
 Moving, muting or deleting a parent hit affects its linked choke. Changing
 the parent’s articulation retargets an automatic choke when a match exists.
 An explicit choice stays fixed. Moving the choke alone detaches it.
-If you mute or unmute the parent in LUNA while Drum Programmer is open on
-that track, the linked choke follows in a separate undo step.
+Row mute and solo in Drum Programmer mute and unmute the linked choke
+together with its parent. If you mute or unmute the parent directly in
+LUNA, the choke note keeps its own mute state in LUNA, but Drum Programmer
+draws it as muted while the parent is muted. See
+[SDK limitations](docs/sdk-limitations.md#linked-choke-mute).
 
 ## Hit clipboard and articulation
 
