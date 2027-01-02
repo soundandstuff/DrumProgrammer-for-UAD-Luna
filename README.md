@@ -96,6 +96,11 @@ a row or **S** to solo it. You can solo several rows at once. Mute takes
 priority, even on a soloed row. Muted hits appear dimmed. **Clear Mute/Solo**
 restores the mix while preserving individual and remap mutes.
 
+Row controls apply to hits you add in Drum Programmer. Hits you add or
+change directly in LUNA keep their LUNA mute settings. An unmuted hit
+on a muted row turns off its **M** indicator. An unmuted hit outside the
+soloed rows turns off the **S** indicators. Other muted hits stay muted.
+
 Hold the speaker icon at the right of a row to audition its note, even when
 muted. With the icon focused, hold Space or Enter. Release to stop.
 
@@ -332,8 +337,8 @@ counts overlaps that will be skipped and flags placement errors. Hits in a gap
 use the active draft or create a clip spanning the required whole bars.
 
 Audition unmatched articulations and choose **Redirect**, **Mute** or **Keep Pitch**.
-These choices apply only to this import. **Row Mute & Solo** also applies to new
-hits. Clearing the row mix leaves individually muted hits muted.
+These choices apply only to this import. **Row Mute & Solo** applies to hits
+imported here. Clearing the row mix leaves individually muted hits muted.
 
 ## Export MIDI
 

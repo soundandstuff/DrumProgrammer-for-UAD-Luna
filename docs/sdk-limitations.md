@@ -14,6 +14,18 @@ A single press still works, but
 holding the key won't repeat the action until you reopen the session.
 Option+Left/Right is unaffected.
 
+## Row Mute & Solo during undo and redo
+
+**Affects:** undo and redo of row mute and solo, and hits added or changed
+directly in LUNA while a row is muted or soloed.
+
+LUNA reports history changes before the restored MIDI arrives. Notes can
+arrive in several updates, and the SDK gives no signal that the last one
+has arrived. Writing during any update can create an undo step and clear
+Redo. Drum Programmer therefore checks the saved row controls against the
+current note mutes without writing MIDI or session storage. Only edits in
+Drum Programmer apply the row mix to new hits.
+
 ## Note Length handles and timing
 
 **Affects:** dragging the end handle of a note-length bar, and setting note
