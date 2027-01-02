@@ -1546,6 +1546,36 @@ async function chokePair(ctx: Awaited<ReturnType<typeof setup>>) {
   expect(ctx.midi.notes.items.map(n => n.pitch)).toEqual([49, 61]);
 }
 
+it('nudges a parent with its linked choke and refuses a nudge past the clip end without writing', async () => {
+  const ctx = await setup([49]);
+  const { adapter, engine, midi, mock, session } = ctx;
+  await chokePair(ctx);
+  const beat = Luna.TICKS_PER_BEAT;
+  const [parent, child] = engine.getRenderedNotes();
+  const nudge = (deltaBeats: number) => engine.applyNoteEdit('Nudge hits',
+    { kind: 'nudge', noteIds: [parent.id], deltaBeats }, adapter.clipBounds);
+  mock.transactions.length = 0;
+  await nudge(0.25);
+  expect(mock.transactions).toEqual(['begin', 'commit']);
+  expect(midi.notes.items.map(n => [n.pitch, n.startTick])).toEqual([
+    [parent.pitch, parent.tick + 0.25 * beat],
+    [child.pitch, child.tick + 0.25 * beat],
+  ]);
+  expect(engine.getRenderedNotes()[1].link).toEqual(child.link);
+
+  const before = structuredClone(midi.notes.items), doc = structuredClone(engine.document);
+  const store = session.storage.context('drum-programmer');
+  const saved = store.value('kit', 'state').value;
+  const length = adapter.clipBounds.get(ctx.clip.id)!.lengthBeats;
+  const childStart = midi.notes.items[1].startTick / beat;
+  mock.transactions.length = 0;
+  await expect(nudge(length - childStart)).rejects.toThrow(/clip end/);
+  expect(mock.transactions).toEqual([]);
+  expect(midi.notes.items).toEqual(before);
+  expect(engine.document).toEqual(doc);
+  expect(store.value('kit', 'state').value).toEqual(saved);
+});
+
 it('writes linked choke mutes on row mute, and shows external parent mutes read-only', async () => {
   const ctx = await setup([49]);
   const { engine, midi, mock } = ctx;

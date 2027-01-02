@@ -426,7 +426,13 @@ export class TrackEngine {
       });
     } else if (ids.size && edit.kind === 'nudge') {
       const starts = planNudge(rendered, ids, edit.deltaBeats, bounds);
-      if (starts.size) await this.edit(label, { notes: this.doc.notes.map(n => starts.has(n.id)
+      const requestedDelta = Math.round(edit.deltaBeats * LUNA_TICKS_PER_BEAT);
+      if (Number.isSafeInteger(requestedDelta) && requestedDelta > 0 && rendered.some(n =>
+        n.link && ids.has(n.id) && ids.has(n.link.parentId) &&
+        n.tick + requestedDelta >= Math.round(bounds.get(n.clipId)!.lengthBeats * LUNA_TICKS_PER_BEAT)))
+        throw new Error('Move would push the linked choke past the clip end');
+      if (!starts.size) return { skipped, clamped: true };
+      await this.edit(label, { notes: this.doc.notes.map(n => starts.has(n.id)
         ? { ...n, baseStartBeats: starts.get(n.id)!, manualTiming: true,
             ...(n.link && !ids.has(n.link.parentId) && { link: undefined }) } : n) });
     }

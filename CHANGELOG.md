@@ -25,8 +25,14 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - MIDI export omits a linked choke when its parent is individually muted
   or muted by remapping.
-- Quantize, Humanize and other edits stop without writing anything if they
+- Nudges, Quantize, Humanize and other edits stop without writing anything if they
   would move a linked choke to or past the end of its clip.
+- Left/Right keys with or without Shift work again for nudging hits and
+  expanding or collapsing groups after a clip move in LUNA.
+  The release fallback only acts on the focused drum grid and group triangles,
+  and the first key press after switching windows works again.
+  [Key repeat resumes when you reopen the session](docs/sdk-limitations.md#arrow-keys-after-moving-a-clip).
+  A status message explains when a nudge is blocked.
 - After undoing an unmute of a hit muted by remapping, switching to a map
   that supports the hit makes it audible again.
 - Undoing or redoing a row mute or solo no longer adds a new
@@ -38,6 +44,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and partially applied changes when using **Clear Mute/Solo**.
 - Variant switches stop if focus or track data changes while the current
   variant is being saved.
+
+### Security
+
+- Updated the development tooling to Vite 8.3.7 and Vitest 5.0.3 to fix
+  known security advisories. The LUNA Builder SDK is unchanged.
 
 ## [0.5.0] - 2027-01-01
 
