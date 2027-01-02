@@ -11,7 +11,7 @@ export type DrumMarker = { id: string; name: string; beat: number };
 
 type Audition = { pitch: number; trackId: string; started: Promise<void>; stopping?: Promise<void> };
 type Bindings = Record<string, string>;
-type Saved = { revision: string; doc: Document; ids: Bindings; previousMix?: Document['rowMix'] };
+type Saved = { revision: string; doc: Document; ids: Bindings };
 type Target = VariantClipNote & { clipId: string };
 type Row = ReturnType<typeof read>[number];
 
@@ -22,7 +22,7 @@ function parseSaved(raw: unknown): Saved | undefined {
   const saved = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Partial<Saved>;
   if (typeof saved?.revision !== 'string' || !saved.doc || !saved.ids)
     throw new Error('Invalid Drum Programmer session state');
-  return { revision: saved.revision, doc: saved.doc, ids: saved.ids, previousMix: saved.previousMix };
+  return { revision: saved.revision, doc: saved.doc, ids: saved.ids };
 }
 
 function midiClips(lanes: Luna.Playlist[]) {
@@ -193,7 +193,6 @@ export class LunaAdapter {
   private loopSave = Promise.resolve();
   private loopRequest = 0;
   private revision?: string;
-  private pendingRowReplay = false;
   private history = new Set<string>();
   private focusChanged = false;
   private undoUid?: string | null;
@@ -839,8 +838,6 @@ export class LunaAdapter {
       session.playlists.onAnyChange(this.changed, { props: ['trackUid'] }));
     // A new edit also advances undoUid. Only revisiting an entry is history navigation.
     const replay = undoUid !== this.undoUid && (!undoUid || this.history.has(undoUid) || session.canRedo.value);
-    // The history notification can precede the MIDI push.
-    if (undoUid !== this.undoUid) this.pendingRowReplay = !switched && !!replay;
     if (undoUid) this.history.add(undoUid);
     this.undoUid = undoUid;
     this.focusChanged = false;
@@ -874,28 +871,10 @@ export class LunaAdapter {
       const expected = restore ? (saved ? render(saved.doc) : []) : this.engine.getRenderedNotes();
       this.ids = bind(rows, restore ? saved?.ids ?? {} : this.ids, expected);
       this.revision = saved?.revision;
-      const checkRowMix = !switched && (replay || this.pendingRowReplay);
-      const midiChanged = snapshot !== this.snapshot;
-      this.pendingRowReplay = false;
       this.snapshot = snapshot;
-      let document = restore ? saved?.doc ?? null : undefined;
-      // Stored row mix can lag behind restored MIDI. Match the notes before
-      // importing their mute flags as individual note edits.
-      if (saved && checkRowMix && (saved.previousMix || saved.doc.rowMix)) {
-        const base = document ?? this.engine.document;
-        for (const rowMix of [saved.doc.rowMix, saved.previousMix]) {
-          const candidate = { ...base, rowMix };
-          const flags = new Map(render(candidate).map(n => [n.id, n.muted]));
-          if (flags.size === rows.length && rows.every(r => flags.get(this.ids[r.key]) === r.muted)) {
-            document = candidate;
-            if (!midiChanged && rowMix !== saved.doc.rowMix) this.pendingRowReplay = true;
-            break;
-          }
-        }
-      }
       this.engine.loadFromClips(track.id, rows.map(r => ({
         ...r, id: this.ids[r.key], startBeats: r.tick / beat,
-      })), source ?? getBuiltInMap('gm')!, document);
+      })), source ?? getBuiltInMap('gm')!, restore ? saved?.doc ?? null : undefined);
       // Undo and redo replay a recorded state. Reconciling it would push a new edit and drop redo.
       const mix = this.engine.hasRowMix;
       if (!replay && (mix || expected.some(n => n.link))) {
@@ -1126,8 +1105,7 @@ export class LunaAdapter {
           if (mute.length) await clip.midi.setMuted(mute, true);
           if (unmute.length) await clip.midi.setMuted(unmute, false);
         }
-        const previousMix = this.engine.hasRowMix ? this.engine.rowMix : undefined;
-        const state = JSON.stringify({ revision, doc, ids, previousMix });
+        const state = JSON.stringify({ revision, doc, ids });
         await this.store[prior ? 'set' : 'add'](doc.trackId, 'state', state, { undoable: true });
         if (variantId) await this.variantStore.activate(doc.trackId, variantId, true);
       });
@@ -1155,7 +1133,6 @@ export class LunaAdapter {
         const muted = rows.filter(r => r.clipId === clip.id && !r.muted && target.get(bound[r.key])!.muted);
         if (muted.length) await clip.midi.setMuted(muted.map(r => r.note), true);
       }
-      this.pendingRowReplay = false;
       this.revision = revision;
       this.ids = bound;
       rows = read(this.clips);
