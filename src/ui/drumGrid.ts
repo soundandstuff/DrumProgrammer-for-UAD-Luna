@@ -541,6 +541,26 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     if (event.detail) clearMix.blur();
     editMix(() => engine.clearRowMix());
   }, options);
+
+  // LUNA can swallow arrow keydowns after a clip move. Capture both events
+  // even when a control stops propagation. The triangle gets first use of a lone release.
+  const arrowsDown = new Set<string>();
+  const loneReleases = new WeakSet<KeyboardEvent>();
+  function trackArrow(event: KeyboardEvent) {
+    const key = event.code || event.key;
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
+    if (event.type === 'keydown') arrowsDown.add(key);
+    else if (!arrowsDown.delete(key)) loneReleases.add(event);
+  }
+  window.addEventListener('keydown', trackArrow, { ...options, capture: true });
+  window.addEventListener('keyup', trackArrow, { ...options, capture: true });
+  // A release outside the add-on never arrives, so forget held arrows when the window loses focus.
+  window.addEventListener('blur', event => { if (event.target === window) arrowsDown.clear(); }, options);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) arrowsDown.clear();
+  }, options);
+  const takeArrowRelease = (event: KeyboardEvent) => loneReleases.delete(event);
+
   const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal,
     (pitch, additive) => selectHits(hits => selectRowHits(hits, pitch, selected, additive)),
     (group, additive) => selectHits(hits => {
@@ -549,7 +569,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       for (const hit of hits) if (pitches.has(hit.pitch)) ids.add(hit.id);
       return ids;
     }),
-    (group, closed) => collapse([group], closed), editMix);
+    (group, closed) => collapse([group], closed), editMix, takeArrowRelease);
 
   const reorder = mountRowReorder(labels, main, options.signal, canReorder, changeOrder, (menu, row) => {
     if (row.children) return;
@@ -1074,7 +1094,12 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   const shortcuts: Record<string, HitAction> = { c: 'Copy', x: 'Cut', v: 'Paste', d: 'Duplicate' };
-  window.addEventListener('keydown', event => {
+  window.addEventListener('keydown', handleShortcut, options);
+  window.addEventListener('keyup', event => {
+    if (takeArrowRelease(event) && event.target === canvas && document.activeElement === canvas) handleShortcut(event);
+  }, options);
+
+  function handleShortcut(event: KeyboardEvent) {
     if (event.isComposing || event.defaultPrevented || document.querySelector('dialog[open]')) return;
     if (event.key === 'Escape' && rowStep) {
       event.preventDefault();
@@ -1135,8 +1160,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return;
     }
     if (direction || key === 'delete' || key === 'backspace') {
-      if (!selected.size || (blocking() && !pendingRowActions()) || engine.pendingPlan) return;
+      if (!selected.size) return;
       event.preventDefault();
+      if (engine.pendingPlan) return report('Finish the map switch first.', true);
+      if (blocking() && !pendingRowActions()) return report('Editor busy. Try again.', true);
       const timed = event.altKey;
       const editSelection = () => {
         if (!selected.size) return;
@@ -1158,7 +1185,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     if (key !== 't' && key !== 'z') return;
     event.preventDefault();
     setZoom(key === 't' ? zoom * 1.25 : zoom / 1.25);
-  }, options);
+  }
 
   function wheel(event: WheelEvent) {
     if (!event.altKey) return;
@@ -1331,6 +1358,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     return commitQueued(async () => {
       const result = await engine.applyNoteEdit(label, edit, adapter.clipBounds);
       if (options.signal.aborted) return;
+      if (result.clamped) return report('Cannot nudge past the clip boundary.', true);
       if (preview && 'pitches' in edit && result.skipped < edit.pitches.size)
         void previewHit(edit.pitches.get(preview.id)!, preview.velocity).catch(report);
       if ('draft' in edit && edit.draft) {
@@ -1419,6 +1447,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }, options);
 
   canvas.addEventListener('pointerdown', event => {
+    canvas.focus({ preventScroll: true });
     if (!runningQueued && (rowStep || stepQueue) && event.button === 0) {
       const origin = point(event);
       const { shiftKey, altKey, metaKey, ctrlKey } = event;

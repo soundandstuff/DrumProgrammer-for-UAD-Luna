@@ -248,6 +248,11 @@ main {
   left: var(--label-width);
 }
 
+/* The grid takes keyboard focus on click so arrow keys reach the selected hits. */
+#viewport canvas:focus {
+  outline: none;
+}
+
 canvas { display: block; touch-action: none; }
 #ruler {
   display: flex;

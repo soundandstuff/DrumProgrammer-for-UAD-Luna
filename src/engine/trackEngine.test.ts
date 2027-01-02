@@ -259,6 +259,7 @@ it('limits group nudge to visible starts and rejects collisions before committin
   await expect(nudge(0.3)).rejects.toThrow('overlap');
   await nudge(-1);
   expect(engine.getRenderedNotes().map(n => n.startBeats)).toEqual([-1, 0, 1, 2, 1.5]);
+  expect((await nudge(-1)).clamped).toBe(true);
   await nudge(2);
   expect(engine.getRenderedNotes().map(n => n.tick)).toEqual([-beat, beat - 1, 2 * beat - 1, 2 * beat, 1.5 * beat]);
 });
