@@ -104,6 +104,16 @@ export function prepareOrnament(notes: readonly Hit[], _map: DrumMap, noteIds: s
             hit.link?.kind !== 'ornament' || !ids.has(hit.link.parentId)))) {
         skip('Collision'); continue;
       }
+      // Same-pitch notes that sustain into a stroke overlap it even when no start coincides.
+      const ends = strokes.map((s, i) => {
+        const next = strokes[i + 1]?.tick ?? n.tick;
+        return s.tick + Math.max(1, Math.min(ticks(n.durationBeats), next - s.tick));
+      });
+      const sustained = notes.some(hit => hit.clipId === n.clipId && hit.pitch === n.pitch &&
+        hit.channel === n.channel && hit.durationBeats > 0 && hit.id !== n.id &&
+        !(hit.link?.kind === 'ornament' && (ids.has(hit.link.parentId) || removed.has(hit.id))) &&
+        strokes.some((s, i) => hit.tick < ends[i] && s.tick < hit.tick + ticks(hit.durationBeats)));
+      if (sustained) { skip('Collision'); continue; }
       strokes.forEach(s => reserved.add(s.key));
       planned.set(n, strokes);
       prior.forEach(c => removed.add(c.id));

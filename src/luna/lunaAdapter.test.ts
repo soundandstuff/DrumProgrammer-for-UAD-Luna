@@ -1837,3 +1837,50 @@ it('replays ornament undo and redo read-only and drops a ghost on an external ve
   expect(engine.document.notes[0].velocityShape).toBeUndefined();
   expect(mock.transactions).toEqual([]);
 });
+
+it('refuses to nudge a flam into a same-pitch drag and keeps grace notes with articulation changes', async () => {
+  vi.stubGlobal('Luna', Luna);
+  const mock = new Luna.MockEngine({ holdBatchPushes: true });
+  mock.addSession('s', { name: 'Demo', tracks: [] });
+  mock.addTrack('s', 'kit', { trackType: 'instrument' });
+  mock.addMidiClip('s', 'kit');
+  await mock.settled();
+  const client = await Luna.connect({ port_: mock.port() });
+  const session = await client.session();
+  const lane = session.playlistFor(session.tracks.byId('kit')!)!;
+  await lane.clips.load();
+  const clip = lane.clips.items[0];
+  const beat = Luna.TICKS_PER_BEAT;
+  await clip.addNotes([0.25, 0.75].map(b => ({
+    pitch: 49, tick: Math.round(b * beat), lengthTicks: Math.round(0.25 * beat), velocity: 100, channel: 0,
+  })));
+  await clip.midi.ready();
+  const adapter = new LunaAdapter(session);
+  await adapter.start();
+  onTestFinished(async () => { adapter.dispose(); await client.close(); });
+  const engine = adapter.engine, midi = clip.midi, bounds = adapter.clipBounds;
+  await engine.setInitialSourceMap('ml-drums');
+  const [flam, drag] = [...engine.getRenderedNotes()].sort((a, b) => a.tick - b.tick).map(n => n.id);
+  const orn = (id: string, options: OrnamentOptions) => engine.applyExpression('Ornaments',
+    { kind: 'ornament', noteIds: [id], options }, bounds, adapter.lengthShift);
+  await orn(drag, { kind: 'drag', count: 3, spacingMs: 35, startVelocityPercent: 40, endVelocityPercent: 60 });
+  await orn(flam, { kind: 'flam', offsetMs: 25, velocityPercent: 60 });
+  await orn(flam, { kind: 'ghost', velocity: 40 });
+  const snapshot = () => JSON.stringify(midi.events.items);
+  const before = snapshot(), doc = structuredClone(engine.document);
+  mock.transactions.length = 0;
+  await expect(engine.applyNoteEdit('Nudge', { kind: 'nudge', noteIds: [flam], deltaBeats: 0.25 }, bounds))
+    .rejects.toThrow('same pitch');
+  await expect(engine.applyNoteEdit('Move', { kind: 'move', pitches: new Map([[flam, 49]]), deltaBeats: 0.25 }, bounds))
+    .rejects.toThrow('same pitch');
+  expect(mock.transactions).toEqual([]);
+  expect(snapshot()).toBe(before);
+  expect(engine.document).toEqual(doc);
+
+  const rows = engine.activeMap.entries, next = rows[rows.findIndex(e => e.midi === 49) + 1].midi;
+  await engine.applyNoteEdit('Change articulation', { kind: 'articulation', pitches: new Map([[flam, next]]) }, bounds);
+  const moved = engine.getRenderedNotes().filter(n => n.id === flam || n.link?.parentId === flam);
+  expect(moved.map(n => n.pitch)).toEqual([next, next]);
+  expect(midi.notes.items.filter(n => n.pitch === next)).toHaveLength(2);
+  expect(midi.notes.items).toHaveLength(6);
+});

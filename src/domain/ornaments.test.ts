@@ -80,6 +80,6 @@ it('shapes visible incomplete hits after humanize and resets independently of or
 });
 
 it('limits generated strokes per command', () => {
-  const notes = Array.from({ length: 1001 }, (_, i) => ({ ...hit, id: String(i), tick: beat + i }));
+  const notes = Array.from({ length: 1001 }, (_, i) => ({ ...hit, id: String(i), tick: beat + i * 2, durationBeats: 1 / beat }));
   expect(() => plan(notes, notes.map(n => n.id))(drag, shift)).toThrow('Limit of 2000 generated notes exceeded');
 });

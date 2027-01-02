@@ -159,3 +159,32 @@ export function planNudge(notes: Hit[], ids: Set<string>, deltaBeats: number, bo
   }
   return starts;
 }
+
+type Span = { id: string; clipId: string; channel: number; pitch: number; tick: number; durationBeats: number };
+
+function overlaps(notes: readonly Span[]) {
+  const pairs = new Set<string>();
+  const lanes = new Map<string, Span[]>();
+  for (const n of notes) {
+    if (!(n.durationBeats > 0)) continue;
+    const key = [n.clipId, n.channel, n.pitch].join(':');
+    if (!lanes.has(key)) lanes.set(key, []);
+    lanes.get(key)!.push(n);
+  }
+  for (const lane of lanes.values()) {
+    lane.sort((a, b) => a.tick - b.tick);
+    for (let i = 0; i < lane.length; i++) {
+      const end = lane[i].tick + Math.max(1, ticks(lane[i].durationBeats));
+      // Hits starting together are simultaneous, not overlapping; existing rules handle them.
+      for (let j = i + 1; j < lane.length && lane[j].tick < end; j++)
+        if (lane[j].tick !== lane[i].tick) pairs.add([lane[i].id, lane[j].id].sort().join(':'));
+    }
+  }
+  return pairs;
+}
+
+// True when the edit creates a same-pitch overlap that did not exist before it.
+export function introducesOverlap(before: readonly Span[], after: readonly Span[]) {
+  const existing = overlaps(before);
+  return [...overlaps(after)].some(pair => !existing.has(pair));
+}

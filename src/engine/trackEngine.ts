@@ -2,6 +2,7 @@ import { linkedPitch, prepareChoke } from '../domain/choke';
 import { prepareOrnament } from '../domain/ornaments';
 import { planLength, type ExpressionEdit, type Shift } from '../domain/noteLength';
 import { mappedRows } from '../domain/rowLayout';
+import { introducesOverlap } from '../domain/noteEditing';
 import {
   position, editable, editTransforms, planInsert, planNudge, type Bounds, type ClipDraft, type NoteEdit,
 } from '../domain/noteEditing';
@@ -277,6 +278,10 @@ export class TrackEngine {
       }
       rendered = render(next);
     }
+    // LUNA pairs each note-off with the earliest open note of the same pitch, so overlapping
+    // same-pitch notes read back with swapped or lost ends and later edits corrupt them.
+    if (rendered && !patch.map && introducesOverlap(render(this.doc), rendered))
+      throw new Error('Edit would overlap another hit of the same pitch');
     this.busy = true;
     try {
       if (patch.map) this.notify();
