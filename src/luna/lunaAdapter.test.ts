@@ -1,3 +1,4 @@
+import type { OrnamentOptions } from '../domain/ornaments';
 import { resetRowOrder, rowMove, layoutRows, visibleRows } from '../ui/rowFilter';
 import { smf } from '../../tests/smf';
 import { parseMidiFile, planMidiImport } from '../domain/midiImport';
@@ -1569,7 +1570,7 @@ it('nudges a parent with its linked choke and refuses a nudge past the clip end 
   const length = adapter.clipBounds.get(ctx.clip.id)!.lengthBeats;
   const childStart = midi.notes.items[1].startTick / beat;
   mock.transactions.length = 0;
-  await expect(nudge(length - childStart)).rejects.toThrow(/clip end/);
+  await expect(nudge(length - childStart)).rejects.toThrow(/outside the clip/);
   expect(mock.transactions).toEqual([]);
   expect(midi.notes.items).toEqual(before);
   expect(engine.document).toEqual(doc);
@@ -1691,7 +1692,7 @@ it.each(['Quantize', 'Humanize'])('refuses %s when it moves a linked choke past 
     }
     const edit = kind === 'Quantize' ? engine.setQuantize({ gridBeats: 1, strength: 1, swing: 0 })
       : engine.setHumanize(humanize);
-    await expect(edit).rejects.toThrow(/clip end/);
+    await expect(edit).rejects.toThrow(/outside the clip/);
     break;
   }
   expect(mock.transactions).toEqual([]);
@@ -1716,4 +1717,123 @@ it('cuts the linked choke with its parent and pastes a new pair', async () => {
   await engine.applyNoteEdit('Paste', paste.resolve([]), adapter.clipBounds);
   const [parent, child] = engine.getRenderedNotes();
   expect(child).toMatchObject({ pitch: 61, link: { parentId: parent.id } });
+});
+
+async function ornamentKit() {
+  const ctx = await setup([49]);
+  const { adapter, engine } = ctx;
+  await engine.setInitialSourceMap('ml-drums');
+  const parent = engine.document.notes[0].id, bounds = adapter.clipBounds;
+  const apply = (options: OrnamentOptions) => engine.applyExpression('Ornaments',
+    { kind: 'ornament', noteIds: [parent], options }, bounds, adapter.lengthShift);
+  await apply({ kind: 'flam', offsetMs: 25, velocityPercent: 60 });
+  return { ...ctx, parent, bounds, apply };
+}
+
+it('replaces a flam with a drag and removes the strokes independently of ghost velocity', async () => {
+  const { engine, midi, apply, mock, parent } = await ornamentKit();
+  expect(midi.notes.items.find(n => n.velocity === 50)?.startTick).toBe(0.25 * Luna.TICKS_PER_BEAT);
+  await apply({ kind: 'ghost', velocity: 40 });
+  mock.transactions.length = 0;
+  await apply({ kind: 'ghost', velocity: 40 });
+  await apply({ kind: 'drag', count: 2, spacingMs: 35, startVelocityPercent: 40, endVelocityPercent: 60 });
+  expect(mock.transactions).toEqual(['begin', 'commit']);
+  expect(midi.notes.items.map(n => n.velocity).sort()).toEqual([16, 24, 40]);
+  await apply({ kind: 'remove' });
+  expect(midi.notes.items.map(n => n.velocity)).toEqual([40]);
+  await apply({ kind: 'resetVelocityShape' });
+  expect(midi.notes.items[0].velocity).toBe(83);
+  await apply({ kind: 'ghost', velocity: 40 });
+  await engine.setVelocities([{ id: parent, velocity: 90 }]);
+  expect(engine.document.notes[0].velocityShape).toBeUndefined();
+  expect(midi.notes.items[0].velocity).toBe(90);
+});
+
+it('skips a grace before session zero and allows ghost velocity without a note-off', async () => {
+  const { engine, adapter, mock, midi } = await setup([49], true);
+  const noteIds = engine.document.notes.map(n => n.id);
+  const apply = (options: OrnamentOptions) => engine.applyExpression('Ornaments',
+    { kind: 'ornament', noteIds, options }, adapter.clipBounds, adapter.lengthShift);
+  const result = await apply({ kind: 'flam', offsetMs: 200, velocityPercent: 60 });
+  expect(result.message).toContain('Outside clip');
+  expect(mock.transactions).toEqual([]);
+  await apply({ kind: 'ghost', velocity: 40 });
+  expect(midi.notes.items[1]).toMatchObject({ velocity: 40 });
+  expect(midi.notes.items[1].stopTick).toBeUndefined();
+});
+
+it('blocks moves, nudges and transforms before the clip, then moves and retargets the flam', async () => {
+  const { engine, mock, midi, parent, bounds } = await ornamentKit();
+  const pitches = new Map([[parent, 49]]);
+  const nudge = (deltaBeats: number) => engine.applyNoteEdit('Nudge', { kind: 'nudge', noteIds: [parent], deltaBeats }, bounds);
+  mock.transactions.length = 0;
+  await expect(nudge(-0.26)).rejects.toThrow(/outside the clip/);
+  await expect(engine.applyNoteEdit('Move', { kind: 'move', pitches, deltaBeats: -0.26 }, bounds)).rejects.toThrow(/outside the clip/);
+  await expect(engine.setQuantize({ gridBeats: 1, strength: 1, swing: 0 })).rejects.toThrow(/outside the clip/);
+  const config = Array.from({ length: 64 }, (_, seed) => ({ seed, maxOffsetBeats: 1, maxVelocityChange: 0 }))
+    .find(c => engine.previewHumanize(c).some(n => n.tick < 0))!;
+  await expect(engine.setHumanize(config)).rejects.toThrow(/outside the clip/);
+  expect(mock.transactions).toEqual([]);
+  await nudge(0.25);
+  await engine.applyNoteEdit('Move', { kind: 'move', pitches, deltaBeats: 0.5 }, bounds);
+  await engine.applyNoteEdit('Change', { kind: 'articulation', pitches: new Map([[parent, 50]]) }, bounds);
+  expect(midi.notes.items.map(n => [n.pitch, n.startTick / Luna.TICKS_PER_BEAT]).sort()).toEqual([[50, 1], [50, 1.05]]);
+  const child = engine.document.notes.find(n => n.link)!;
+  await engine.applyNoteEdit('Delete', { kind: 'delete', noteIds: [child.id] }, bounds);
+  expect(engine.document.notes[0].ornament).toBeUndefined();
+});
+
+it('remaps, copies and deletes a flam with its parent', async () => {
+  const { engine, adapter, midi, bounds, parent } = await ornamentKit();
+  await engine.requestMapSwitch(getBuiltInMap('ggd-mm2')!);
+  expect(midi.notes.items.map(n => n.pitch)).toEqual([58, 58]);
+  let saved = '';
+  vi.stubGlobal('localStorage', { setItem: (_: string, v: string) => { saved = v; }, getItem: () => saved });
+  captureHits(adapter, new Set(engine.document.notes.map(n => n.id)), 'Copy');
+  await engine.applyNoteEdit('Delete', { kind: 'delete', noteIds: [parent] }, bounds);
+  expect(midi.notes.items).toHaveLength(0);
+  const paste = preparePaste(adapter, 'Paste', readClipboard(), 0, 0.25, { target: 0 });
+  await engine.applyNoteEdit('Paste', paste.resolve([]), bounds);
+  const [child, copy] = engine.document.notes;
+  expect(child.link).toMatchObject({ parentId: copy.id, kind: 'ornament', offsetBeats: -0.05 });
+  expect(copy.ornament?.kind).toBe('flam');
+});
+
+it('inherits mute and solo, excluding individually muted flams from export without syncing writes', async () => {
+  const ctx = await ornamentKit();
+  const { engine, midi, mock } = ctx;
+  await engine.toggleRowSolo(50);
+  expect(midi.notes.items.map(n => n.muted)).toEqual([true, true]);
+  await engine.clearRowMix();
+  await midi.setMuted([midi.notes.items.find(n => n.velocity === 83)!], true);
+  mock.transactions.length = 0;
+  await flushSync(ctx);
+  expect(engine.getRenderedNotes().every(n => n.muted)).toBe(true);
+  expect(buildMidiFile({ notes: engine.getRenderedNotes(), trackName: 'Drums', sourceMap: engine.activeMap }).exportedCount).toBe(0);
+  expect(midi.notes.items.filter(n => n.muted)).toHaveLength(1);
+  expect(mock.transactions).toEqual([]);
+});
+
+it('replays ornament undo and redo read-only and drops a ghost on an external velocity edit', async () => {
+  const ctx = await ornamentKit();
+  const { apply, engine, midi, mock, session } = ctx;
+  const path = session.storage.context('drum-programmer').path + '/kit';
+  const snapshot = () => ({ data: mock.value(midi.path, 'row_data'), state: mock.value(path, 'state') });
+  await apply({ kind: 'ghost', velocity: 40 });
+  const before = snapshot();
+  await apply({ kind: 'remove' });
+  const after = snapshot();
+  mock.transactions.length = 0;
+  for (const { data, state } of [before, after]) {
+    mock.setValue(midi.path, 'row_data', data);
+    mock.setValue(path, 'state', state);
+    mock.setValue(session.path, 'undo_uid', state === before.state ? 'undo' : 'redo');
+    await flushSync(ctx);
+    expect(engine.document.notes.some(n => n.ornament)).toBe(state === before.state);
+    expect(engine.document.notes.some(n => n.velocityShape)).toBe(true);
+  }
+  await midi.setVelocities([{ note: midi.notes.items[0], velocity: 70 }]);
+  await flushSync(ctx);
+  expect(engine.document.notes[0].velocityShape).toBeUndefined();
+  expect(mock.transactions).toEqual([]);
 });
