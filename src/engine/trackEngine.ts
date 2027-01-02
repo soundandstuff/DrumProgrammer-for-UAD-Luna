@@ -151,8 +151,17 @@ export class TrackEngine {
       const rendered = render({ ...this.doc, transforms: [] });
       rendered.forEach((hit, i) => {
         if (hit.muted === notes[i].muted) return;
-        if (notes[i].muted) next[i].userMuted = true;
-        else next[i].exactPitch = notes[i].pitch;
+        if (notes[i].muted) {
+          const note = next[i];
+          const exactPitch = note.exactPitch;
+          if (exactPitch != null) {
+            delete note.exactPitch;
+            const [restored] = render({ ...this.doc, transforms: [], notes: [note] });
+            if (restored.muted && restored.pitch === notes[i].pitch) return;
+            note.exactPitch = exactPitch;
+          }
+          note.userMuted = true;
+        } else next[i].exactPitch = notes[i].pitch;
       });
     } else {
       next.forEach((note, i) => { note.userMuted = notes[i].muted; });
