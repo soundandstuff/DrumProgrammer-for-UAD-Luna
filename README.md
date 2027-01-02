@@ -238,12 +238,14 @@ Milliseconds require a tempo map. The preview shows the stop time on
 the grid and the method for each row. Press **Enter** to apply or
 **Escape** to cancel.
 
-- **Automatic** pairs each cymbal with its own choke, such as Crash 2
-  with Crash 2 Choke. If the map has no match, it uses **Note Length**.
+- **Automatic** prefers the matching choke articulation, such as Crash 2
+  Choke for Crash 2, because some samples ignore MIDI note-off. If the map
+  has no match, it uses **Note Length**.
 - **Choke Articulation** adds a linked hit and leaves the original duration
   intact. Use **Choke by** to choose a specific sound, such as a closed
   hi-hat to stop an open one.
-- **Note Length** only shortens hits. The instrument must respond to note-off.
+- **Note Length** shortens the MIDI note. It stops the sound only if the
+  instrument responds to note-off. For ML Drums Crash 1, use Crash 1 Choke.
   For other drums, choose this method or pick an explicit **Choke by** sound.
 
 Chokes at or beyond the clip end or the next strike of the same cymbal

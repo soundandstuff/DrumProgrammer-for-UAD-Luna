@@ -486,6 +486,57 @@ it('applies row mute and solo once to hits added directly in LUNA', async () => 
   expect(midi.notes.items.some(n => n.muted)).toBe(false);
 });
 
+it('mutes new hits after a storage-only undo of an instrument rename', async () => {
+  const { adapter, engine, clip, midi, mock, client, session } = await setup([49]);
+  await engine.toggleRowMute(49);
+  const store = session.storage.context('drum-programmer');
+  const saved = store.value('kit', 'state').value;
+  await engine.setCustomName('49', 'Crash');
+  mock.setValue(session.path, 'can_redo', true);
+  mock.setValue(session.path, 'undo_uid', 'before-rename');
+  await store.set('kit', 'state', saved);
+  await mock.settled();
+  await client.settled();
+  await adapter['work'];
+  expect(engine.customNames['49']).toBeUndefined();
+
+  await clip.addNotes([{ pitch: 49, tick: 3 * Luna.TICKS_PER_BEAT, lengthTicks: 1000, velocity: 83 }]);
+  await vi.waitFor(() => expect(midi.notes.items.map(n => n.muted)).toEqual([true, true]));
+});
+
+it('follows host undo and redo of row mute when MIDI arrives after history', async () => {
+  const { adapter, engine, midi, mock, client, session } = await setup([49, 49]);
+  const reopened = new LunaAdapter(session);
+  onTestFinished(() => reopened.dispose());
+  const settle = async () => {
+    await mock.settled();
+    await client.settled();
+    await Promise.all([adapter['work'], reopened['work']]);
+  };
+  const before = mock.value(midi.path, 'row_data');
+  await engine.toggleRowMute(49);
+  mock.setValue(session.path, 'undo_uid', 'mute');
+  await reopened.start();
+  await settle();
+  const after = mock.value(midi.path, 'row_data');
+  mock.transactions.length = 0;
+
+  // Replay MIDI separately, leaving session storage at the same revision.
+  for (const muted of [false, true]) {
+    mock.setValue(session.path, 'can_redo', !muted);
+    mock.setValue(session.path, 'undo_uid', muted ? 'mute' : 'previous');
+    await settle();
+    mock.setValue(midi.path, 'row_data', muted ? after : before);
+    await settle();
+    expect(mock.transactions).toEqual([]);
+    expect(midi.notes.items.map(n => n.muted)).toEqual([muted, muted]);
+    for (const view of [engine, reopened.engine]) {
+      expect(view.rowMix.muted).toEqual(muted ? [49] : []);
+      expect(view.document.notes.map(n => n.userMuted)).toEqual([false, false]);
+    }
+  }
+});
+
 it('does not re-apply row mute and solo when undo replays an earlier state', async () => {
   const { engine, clip, midi, mock, client, session } = await setup([36, 38]);
   await engine.toggleRowSolo(38);
