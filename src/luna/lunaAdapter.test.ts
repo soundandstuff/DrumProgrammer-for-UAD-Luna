@@ -767,6 +767,84 @@ it('duplicates live MIDI into separate variant records and restores edits on rap
   expect(midi.notes.items[2]).toMatchObject({ pitch: 36, muted: true });
 });
 
+async function overlappingClips(startTick = 0) {
+  const kit = await setup([36, 36]);
+  const { mock, session, track, adapter, clip } = kit;
+  const lane = session.playlistFor(track)!;
+  const id = mock.addMidiClip('s', 'kit', { startTick, stopTick: clip.stop.value });
+  mock.setValue(lane.path + '/clips/' + id, 'layer', 1);
+  await vi.waitFor(() => expect(adapter.clipBounds.get(id)?.layer).toBe(1));
+  return { ...kit, upper: lane.clips.byId(id)! };
+}
+
+function watchWrites(session: Luna.Session, clips: Luna.Clip[]) {
+  const writes = [vi.spyOn(session, 'transaction'), vi.spyOn(session.context.linkEditAndPlay, 'set'),
+    ...clips.flatMap(c => [vi.spyOn(c, 'addNotes'), vi.spyOn(c.midi, 'deleteNotes'),
+      vi.spyOn(c.midi, 'setMuted'), vi.spyOn(c.midi, 'setVelocities')])];
+  return () => { for (const write of writes) expect(write).not.toHaveBeenCalled(); };
+}
+
+it('mutes covered hits but refuses Clear Mute/Solo across clips until the upper clip moves', async () => {
+  const { adapter, engine, mock, session, clip, midi, upper } = await overlappingClips();
+  const drawn = await engine.applyNoteEdit('Draw', { ...stroke, beats: [2, 3] }, adapter.clipBounds);
+  expect(upper.midi.notes.items).toHaveLength(2);
+  await engine.applyNoteEdit('Erase', { kind: 'delete', noteIds: [drawn.selected![0]] }, adapter.clipBounds);
+  expect(upper.midi.notes.items).toHaveLength(1);
+  await engine.toggleRowMute(36);
+  const notes = () => [...midi.notes.items, ...upper.midi.notes.items];
+  expect(notes().map(n => n.muted)).toEqual([true, true, true]);
+  const before = structuredClone(notes());
+  const doc = engine.document;
+  const noWrites = watchWrites(session, [clip, upper]);
+  await expect(engine.clearRowMix()).rejects.toThrow(/cannot unmute.*Move the covering clip aside in LUNA and try again/);
+  noWrites();
+  expect(notes()).toEqual(before);
+  expect(engine.document).toEqual(doc);
+  expect(engine.rowMix.muted).toEqual([36]);
+
+  mock.setValue(upper.path, 'stop', 2 * clip.stop.value!);
+  mock.setValue(upper.path, 'start', clip.stop.value!);
+  await mock.settled();
+  await session.client.settled();
+  await engine.clearRowMix();
+  expect(notes().map(n => n.muted)).toEqual([false, false, false]);
+  expect(engine.hasRowMix).toBe(false);
+});
+
+it('refuses a mixed deletion in one lower clip before writing either hit', async () => {
+  const { engine, adapter, session, clip, midi, upper } = await overlappingClips(Luna.TICKS_PER_BEAT);
+  const [exposed, covered] = engine.document.notes.map(n => n.id);
+  await engine.setVelocities([{ id: covered, velocity: 70 }]);
+  expect(midi.notes.items[1].velocity).toBe(70);
+  const before = structuredClone(midi.notes.items);
+  const noWrites = watchWrites(session, [clip, upper]);
+  const erase = (noteIds: string[]) => engine.applyNoteEdit('Erase', { kind: 'delete', noteIds }, adapter.clipBounds);
+  await expect(erase([exposed, covered])).rejects.toThrow(/cannot delete.*Move the covering clip aside/);
+  noWrites();
+  expect(midi.notes.items).toEqual(before);
+  await erase([exposed]);
+  expect(midi.notes.items).toEqual([before[1]]);
+});
+
+it('aborts a variant switch if focus moves while saving the current variant', async () => {
+  const { adapter, engine, mock, session, clip, midi } = await setup([36]);
+  await adapter.createVariant();
+  await engine.setVelocities([{ id: engine.document.notes[0].id, velocity: 70 }]);
+  const store = session.storage.context('drum-programmer.variants');
+  const save = store.set.bind(store);
+  vi.spyOn(store, 'set').mockImplementationOnce(async (...args) => {
+    await save(...args);
+    mock.addTrack('s', 'other', { trackType: 'instrument' });
+    mock.selectTrack('s', 'other');
+    await mock.settled();
+    await session.client.settled();
+  });
+  const noWrites = watchWrites(session, [clip]);
+  await expect(adapter.switchVariant(adapter.variants[0].id)).rejects.toThrow('Track changed, retry the edit');
+  noWrites();
+  expect(midi.notes.items[0].velocity).toBe(70);
+});
+
 it('refuses a variant switch and nudge before deleting hits under a higher MIDI clip', async () => {
   const { adapter, engine, session, mock, clip, midi } = await setup([36], false, { settleTimeoutMs: 0 });
   const beat = Luna.TICKS_PER_BEAT;
