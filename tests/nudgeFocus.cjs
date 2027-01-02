@@ -12,13 +12,13 @@ async function check(browser) {
   await page.addStyleTag({ path: 'dist/main.css' });
   await page.addScriptTag({ path: 'vendor/luna.global.js' });
   await page.evaluate(async () => {
-    const mock = window.mock = new Luna.MockEngine();
+    const mock = new Luna.MockEngine();
     mock.addSession('s', { name: 'Demo', tracks: [] });
     mock.addTrack('s', 'kit', { trackType: 'instrument' });
     mock.addMidiClip('s', 'kit');
     await mock.settled();
     const client = await Luna.connect({ port_: mock.port() });
-    const session = window.session = await client.session();
+    const session = await client.session();
     const lane = session.playlistFor(session.tracks.byId('kit'));
     await lane.clips.load();
     const clip = window.clip = lane.clips.items[0];
@@ -38,51 +38,39 @@ async function check(browser) {
   const collapsed = page.locator('#labels [aria-label="Expand Hi-Hat"]');
   await expanded.waitFor();
   await page.keyboard.press('Escape');
-  await expanded.click();
-  await collapsed.waitFor();
-  await collapsed.click();
-  await expanded.waitFor();
-
-  // Synthetic events leave focus alone, as a pointer click can in WebKit.
   const canvas = page.locator('canvas[aria-label="Drum hits"]');
-  await canvas.evaluate(grid => {
-    const rect = grid.getBoundingClientRect();
-    const row = document.querySelector('#labels [data-pitch="42"]').closest('.instrument').getBoundingClientRect();
-    const init = { pointerId: 1, bubbles: true, clientX: rect.left + 32, clientY: row.top + row.height / 2 };
-    grid.dispatchEvent(new PointerEvent('pointerdown', init));
-    window.dispatchEvent(new PointerEvent('pointerup', init));
-  });
+  const row = page.locator('#labels [data-pitch="42"]').locator('..');
+  const { x } = await canvas.boundingBox();
+  const { y, height } = await row.boundingBox();
+  await page.mouse.click(x + 32, y + height / 2);
   assert.ok(await canvas.evaluate(grid => document.activeElement === grid));
-  // Move a second clip on the track, as in the live repro, then simulate the host
-  // restoring keyboard focus to the triangle that was clicked before the move.
-  await page.evaluate(async () => {
-    const beat = Luna.TICKS_PER_BEAT;
-    mock.addMidiClip('s', 'kit', { startTick: 16 * beat, stopTick: 20 * beat });
-    await mock.settled();
-    const lane = session.playlistFor(session.tracks.byId('kit'));
-    await lane.clips.load();
-    const other = lane.clips.items.find(c => c !== clip);
-    mock.setValue(other.path, 'stop', 40 * beat);
-    mock.setValue(other.path, 'start', 36 * beat);
-    await mock.settled();
-  });
-  await page.waitForTimeout(300);
+
+  const expectBeat = beat => page.waitForFunction(beat =>
+    clip.midi.notes.items.find(n => n.pitch === 42)?.startTick === beat * Luna.TICKS_PER_BEAT &&
+    !document.querySelector('#transforms').disabled, beat);
+
+  // After a clip move LUNA can deliver only the release, even with Shift held.
+  await page.keyboard.up('ArrowRight');
+  await expectBeat(0.5);
+  await page.keyboard.down('Shift');
+  await page.keyboard.up('ArrowRight');
+  await page.keyboard.up('Shift');
+  await expectBeat(0.75);
+
+  // Wait for the edit to finish before releasing so a duplicate cannot hide behind the busy guard.
+  await page.keyboard.down('ArrowLeft');
+  await expectBeat(0.5);
+  await page.keyboard.up('ArrowLeft');
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => clip.midi.notes.items.find(n => n.pitch === 42)?.startTick / Luna.TICKS_PER_BEAT), 0.5);
+
   await expanded.focus();
-  for (const [key, beat] of [['ArrowRight', 0.5], ['Shift+ArrowRight', 0.75]]) {
-    await page.keyboard.press(key);
-    await page.waitForFunction(beat =>
-      clip.midi.notes.items.find(n => n.pitch === 42)?.startTick === beat * Luna.TICKS_PER_BEAT &&
-      !document.querySelector('#transforms').disabled, beat);
-    assert.ok(await expanded.isVisible());
-  }
-  await expanded.click();
+  await page.keyboard.up('ArrowLeft');
   await collapsed.waitFor();
-  await page.keyboard.press('ArrowRight');
+  await collapsed.focus();
+  await page.keyboard.up('ArrowRight');
   await expanded.waitFor();
-  await page.keyboard.press('ArrowLeft');
-  await collapsed.waitFor();
-  await page.locator('#select-tool').dispatchEvent('click');
-  assert.ok(await canvas.evaluate(grid => document.activeElement === grid));
+  await expectBeat(0.5);
 }
 
 chromium.launch({ executablePath: process.env.CHROME_PATH }).then(async browser => {

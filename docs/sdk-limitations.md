@@ -4,6 +4,14 @@ Some Drum Programmer behaviour is shaped by what the LUNA Builder SDK can and
 cannot do today. This page lists each such decision, what it affects and why.
 It is updated whenever a release adds, changes or removes one.
 
+## Arrow keys after moving a clip
+
+After you move a clip in LUNA, the host consumes Left/Right keydowns with or
+without Shift. Drum Programmer uses the keyup event to nudge selected hits
+or collapse and expand a focused group. A single press still works, but
+holding the key won't repeat the action until you reopen the session.
+Option+Left/Right is unaffected.
+
 ## Note Length handles and timing
 
 **Affects:** dragging the end handle of a note-length bar, and setting note

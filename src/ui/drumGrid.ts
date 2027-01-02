@@ -290,17 +290,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     canvas.style.cursor = drawing ? 'crosshair' : '';
     refreshView(offset);
   }
-
-  // WebKit can restore focus to a disclosure button when LUNA reactivates the window.
-  let gridOwnsArrows = false;
-  function focusGrid() {
-    gridOwnsArrows = true;
-    canvas.focus({ preventScroll: true });
-  }
-  selectTool.addEventListener('click', () => {
-    focusGrid();
-    setTool(false);
-  }, options);
+  selectTool.addEventListener('click', () => setTool(false), options);
   drawTool.addEventListener('click', () => setTool(true), options);
   let previewBeats: Map<string, number> | undefined;
   let previewVelocities: Map<string, number> | undefined;
@@ -551,6 +541,21 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     if (event.detail) clearMix.blur();
     editMix(() => engine.clearRowMix());
   }, options);
+
+  // LUNA can swallow arrow keydowns after a clip move. Capture both events
+  // even when a control stops propagation. The triangle gets first use of a lone release.
+  const arrowsDown = new Set<string>();
+  const loneReleases = new WeakSet<KeyboardEvent>();
+  function trackArrow(event: KeyboardEvent) {
+    const key = event.code || event.key;
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
+    if (event.type === 'keydown') arrowsDown.add(key);
+    else if (!arrowsDown.delete(key)) loneReleases.add(event);
+  }
+  window.addEventListener('keydown', trackArrow, { ...options, capture: true });
+  window.addEventListener('keyup', trackArrow, { ...options, capture: true });
+  const takeArrowRelease = (event: KeyboardEvent) => loneReleases.delete(event);
+
   const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal,
     (pitch, additive) => selectHits(hits => selectRowHits(hits, pitch, selected, additive)),
     (group, additive) => selectHits(hits => {
@@ -559,10 +564,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       for (const hit of hits) if (pitches.has(hit.pitch)) ids.add(hit.id);
       return ids;
     }),
-    (group, closed) => {
-      gridOwnsArrows = false;
-      collapse([group], closed);
-    }, editMix, () => gridOwnsArrows);
+    (group, closed) => collapse([group], closed), editMix, takeArrowRelease);
 
   const reorder = mountRowReorder(labels, main, options.signal, canReorder, changeOrder, (menu, row) => {
     if (row.children) return;
@@ -1087,9 +1089,13 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   const shortcuts: Record<string, HitAction> = { c: 'Copy', x: 'Cut', v: 'Paste', d: 'Duplicate' };
-  window.addEventListener('keydown', event => {
+  window.addEventListener('keydown', handleShortcut, options);
+  window.addEventListener('keyup', event => {
+    if (takeArrowRelease(event)) handleShortcut(event);
+  }, options);
+
+  function handleShortcut(event: KeyboardEvent) {
     if (event.isComposing || event.defaultPrevented || document.querySelector('dialog[open]')) return;
-    if (event.key === 'Tab') gridOwnsArrows = false;
     if (event.key === 'Escape' && rowStep) {
       event.preventDefault();
       return cancelRowStep();
@@ -1174,7 +1180,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     if (key !== 't' && key !== 'z') return;
     event.preventDefault();
     setZoom(key === 't' ? zoom * 1.25 : zoom / 1.25);
-  }, options);
+  }
 
   function wheel(event: WheelEvent) {
     if (!event.altKey) return;
@@ -1436,7 +1442,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }, options);
 
   canvas.addEventListener('pointerdown', event => {
-    focusGrid();
+    canvas.focus({ preventScroll: true });
     if (!runningQueued && (rowStep || stepQueue) && event.button === 0) {
       const origin = point(event);
       const { shiftKey, altKey, metaKey, ctrlKey } = event;

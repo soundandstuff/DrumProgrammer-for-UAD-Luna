@@ -206,6 +206,9 @@ disappears.
   dotted timing. **Option/Alt+Left/Right** moves it by 10 ms according to the
   tempo map, even with Snap off. A group uses the position of its earliest hit
   and stops together at clip boundaries.
+  After moving a clip in LUNA, **Left/Right** with or without **Shift** acts
+  on release. [Key repeat resumes when you reopen the session](docs/sdk-limitations.md#arrow-keys-after-moving-a-clip).
+  **Option+Left/Right** is unaffected.
 
 ## Note Length
 
@@ -453,8 +456,8 @@ in another terminal and open <http://localhost:8790/> for a browser preview.
 
 After `npm run build`, run `node tests/instrumentLabels.cjs` to check instrument
 renaming, reset and audition in a browser. Run `node tests/hitEditing.cjs` for
-hit editing and `node tests/nudgeFocus.cjs` for arrow-key focus in grouped
-rows. These tests require Playwright and Chromium. If Playwright is installed
+hit editing and `node tests/nudgeFocus.cjs` for arrow-key nudging and
+group controls. These tests require Playwright and Chromium. If Playwright is installed
 elsewhere, set `NODE_PATH` to its parent
 `node_modules` directory. To use system Chrome, set `CHROME_PATH` to its executable.
 
