@@ -23,7 +23,7 @@ export function readClipboard(): Copied[] {
           integer(h.channel, 15) && integer(h.pitch, 127) && integer(h.velocity, 127) && h.velocity > 0 &&
           Number.isFinite(h.durationBeats) && h.durationBeats > 0 && name(h.mapId) && name(h.trackId) &&
           (h.sourceId === undefined || name(h.sourceId)) &&
-          (h.link === undefined || (h.link?.kind === 'choke' && name(h.link.parentId))) &&
+          (h.link === undefined || ((h.link?.kind === 'choke' || h.link?.kind === 'ornament') && name(h.link.parentId))) &&
           (h.articulationId === null || name(h.articulationId)) && typeof h.userMuted === 'boolean')) return data;
   } catch { /* Unavailable storage or invalid JSON. */ }
   return [];

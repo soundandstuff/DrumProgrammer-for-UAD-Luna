@@ -73,16 +73,31 @@ export function buildMidiFile(options: MidiExportOptions): MidiExportResult {
   track.push(0, 0xff, 0x51, 3, tempo >> 16, (tempo >> 8) & 255, tempo & 255);
   track.push(0, 0xff, 0x58, 4, clamp(Number.isFinite(numerator) ? numerator : 4, 1, 255), clamp(denomExp, 0, 7), 24, 8);
 
-  const events = notes.flatMap(note => {
-    const start = Math.round(Math.max(0, note.startBeats - offset) * ppq);
-    const end = start + Math.max(1, Math.round(note.durationBeats * ppq));
-    const channel = note.channel & 0x0f;
-    const pitch = clamp(pitches.get(note.id) ?? note.pitch, 0, 127);
-    return [
-      { tick: start, status: 0x90 | channel, pitch, velocity: clamp(note.velocity, 1, 127) },
-      { tick: end, status: 0x80 | channel, pitch, velocity: 0 },
-    ];
+  const spans = notes.map(note => {
+    const from = Math.max(0, note.startBeats - offset);
+    const start = Math.round(from * ppq);
+    // Round the absolute end so separately rounded starts and lengths cannot overlap the next note.
+    const end = Math.max(start + 1, Math.round((from + Math.max(0, note.durationBeats)) * ppq));
+    return { start, end, channel: note.channel & 0x0f, pitch: clamp(pitches.get(note.id) ?? note.pitch, 0, 127),
+      velocity: clamp(note.velocity, 1, 127) };
   });
+  const lanes = new Map<string, typeof spans>();
+  for (const span of spans) {
+    const key = span.channel + ':' + span.pitch;
+    if (!lanes.has(key)) lanes.set(key, []);
+    lanes.get(key)!.push(span);
+  }
+  for (const lane of lanes.values()) {
+    lane.sort((a, b) => a.start - b.start);
+    lane.forEach((span, i) => {
+      const next = lane.slice(i + 1).find(other => other.start > span.start);
+      if (next && next.start < span.end) span.end = next.start;
+    });
+  }
+  const events = spans.flatMap(({ start, end, channel, pitch, velocity }) => [
+    { tick: start, status: 0x90 | channel, pitch, velocity },
+    { tick: end, status: 0x80 | channel, pitch, velocity: 0 },
+  ]);
   // At a shared tick, release old notes before retriggering them.
   events.sort((a, b) => a.tick - b.tick || a.status - b.status);
   let previous = 0;

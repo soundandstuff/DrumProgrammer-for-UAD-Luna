@@ -260,8 +260,9 @@ it('limits group nudge to visible starts and rejects collisions before committin
   await nudge(-1);
   expect(engine.getRenderedNotes().map(n => n.startBeats)).toEqual([-1, 0, 1, 2, 1.5]);
   expect((await nudge(-1)).clamped).toBe(true);
-  await nudge(2);
-  expect(engine.getRenderedNotes().map(n => n.tick)).toEqual([-beat, beat - 1, 2 * beat - 1, 2 * beat, 1.5 * beat]);
+  // The unselected hit at 1.5 sustains across the nudged hit that lands one tick before 2.
+  await expect(nudge(2)).rejects.toThrow('same pitch');
+  expect(engine.getRenderedNotes().map(n => n.startBeats)).toEqual([-1, 0, 1, 2, 1.5]);
 });
 
 it('preserves a drawn alternative pitch through a map copy and releases it on switch', async () => {

@@ -80,3 +80,42 @@ it('remaps only matched pitches and preserves edited pitches for the current map
 it('builds a safe filename from both names', () => {
   expect(buildMidiExportFilename(' Drums / A: ', 'Kit #2!')).toBe('drums-a-kit-2.mid');
 });
+
+function timedEvents(bytes: Uint8Array) {
+  const raw = noteEvents(bytes);
+  const out: { tick: number; off: boolean; pitch: number }[] = [];
+  let tick = 0;
+  for (let i = 0; i < raw.length;) {
+    let delta = 0;
+    while (raw[i] & 0x80) delta = (delta << 7) | (raw[i++] & 0x7f);
+    delta = (delta << 7) | raw[i++];
+    tick += delta;
+    out.push({ tick, off: (raw[i] & 0xf0) === 0x80, pitch: raw[i + 1] });
+    i += 3;
+  }
+  return out;
+}
+
+it.each([2, 3] as const)('ends exported %i-stroke drag notes before the next stroke at 120 BPM', count => {
+  // 35 ms at 120 BPM is 0.07 beats, which is 33.6 ticks at 480 PPQ.
+  const parent = 360 / 480;
+  const strokes = Array.from({ length: count }, (_, i) => ({
+    ...note, id: 'g' + i, pitch: 49, startBeats: parent - (count - i) * 0.07, durationBeats: 0.07,
+  }));
+  const { bytes } = buildMidiFile({ ...options, notes: [...strokes,
+    { ...note, id: 'p', pitch: 49, startBeats: parent, durationBeats: 0.25 }] });
+  const events = timedEvents(bytes);
+  const open = new Map<number, number>();
+  for (const e of events) {
+    if (!e.off) {
+      expect(open.get(e.pitch) ?? 0).toBe(0);
+      open.set(e.pitch, 1);
+    } else open.set(e.pitch, (open.get(e.pitch) ?? 0) - 1);
+  }
+  const ons = events.filter(e => !e.off).map(e => e.tick);
+  const offs = events.filter(e => e.off).map(e => e.tick);
+  expect(ons).toEqual(count === 2 ? [293, 326, 360] : [259, 293, 326, 360]);
+  expect(offs.slice(0, count)).toEqual(ons.slice(1));
+  for (let i = 1; i < events.length; i++)
+    if (events[i].tick === events[i - 1].tick) expect(events[i - 1].off || !events[i].off).toBe(true);
+});

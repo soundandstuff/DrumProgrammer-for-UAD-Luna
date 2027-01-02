@@ -596,7 +596,10 @@ export class LunaAdapter {
       const timeline = this.session.musical.timeline;
       if (timeline.tempoLoaded) return (absoluteBeat: number, ms: number) => {
         const start = Math.round(absoluteBeat * beat);
-        return (timeline.tickAtSeconds(timeline.seconds(start) + ms / 1000) - start) / beat;
+        const seconds = timeline.seconds(start) + ms / 1000;
+        // tickAtSeconds clamps to zero. Keep pre-session grace notes outside the clip.
+        if (seconds < 0) return seconds * timeline.tempoAt(0) / 60 - start / beat;
+        return (timeline.tickAtSeconds(seconds) - start) / beat;
       };
     } catch { /* Beat-based edits remain available without a tempo map. */ }
   }
@@ -1068,11 +1071,11 @@ export class LunaAdapter {
       const clip = this.clips.find(c => c.id === n.clipId);
       if (!clip) continue;
       const length = (clip.stop.value ?? clip.start.value ?? 0) - (clip.start.value ?? 0);
-      if (n.tick < length) continue;
+      if (n.tick >= 0 && n.tick < length) continue;
       const previous = before.find(r => this.ids[r.key] === n.id);
-      // A clip trimmed in LUNA may already hide a choke. Leave it in place during unrelated edits.
+      // A clip trimmed in LUNA may already hide a linked note. Leave it in place during unrelated edits.
       if (!previous || previous.clipId !== n.clipId || previous.tick !== n.tick)
-        throw new Error('Edit would push the linked choke past the clip end. Use a shorter choke or extend the clip.');
+        throw new Error('Edit would push a linked note outside the clip.');
     }
     const checkEdits = (lanes: Luna.Playlist[]) => {
       for (const { clip, remove, unmute } of edits) {

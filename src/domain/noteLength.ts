@@ -1,3 +1,4 @@
+import type { OrnamentEdit } from './ornaments';
 import type { ChokeEdit } from './choke';
 import { editable, type Bounds, type Hit } from './noteEditing';
 import { LUNA_TICKS_PER_BEAT as beat } from './transform';
@@ -9,7 +10,7 @@ export type LengthInput =
   | { kind: 'legato' | 'reset' };
 
 type LengthEdit = { kind: 'length'; noteIds: string[]; length: LengthInput };
-export type ExpressionEdit = ChokeEdit | LengthEdit;
+export type ExpressionEdit = ChokeEdit | LengthEdit | OrnamentEdit;
 export type Shift = (absoluteBeat: number, ms: number) => number;
 const ticks = (beats: number) => Math.round(beats * beat);
 
