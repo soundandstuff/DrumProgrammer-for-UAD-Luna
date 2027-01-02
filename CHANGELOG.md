@@ -29,6 +29,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Variant switches stop if focus or track data changes while the current
   variant is being saved.
 
+### Security
+
+- Updated the development tooling to Vite 8.3.7 and Vitest 5.0.3 to fix
+  known security advisories. The LUNA Builder SDK is unchanged.
+
 ## [0.5.0] - 2027-01-01
 
 ### Added
