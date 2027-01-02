@@ -550,10 +550,15 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const key = event.code || event.key;
     if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
     if (event.type === 'keydown') arrowsDown.add(key);
-    else if (!arrowsDown.delete(key)) loneReleases.add(event);
+    else if (!arrowsDown.delete(key) && !ownsArrows(event.target)) loneReleases.add(event);
   }
+  // Sliders step only on keydown, so a lone release on one must not nudge hits.
+  const ownsArrows = (target: EventTarget | null) =>
+    target instanceof Element && !!target.closest('[role=slider], input[type=range]');
   window.addEventListener('keydown', trackArrow, { ...options, capture: true });
   window.addEventListener('keyup', trackArrow, { ...options, capture: true });
+  // A release outside the add-on never arrives, so forget held arrows when the window loses focus.
+  window.addEventListener('blur', event => { if (event.target === window) arrowsDown.clear(); }, options);
   const takeArrowRelease = (event: KeyboardEvent) => loneReleases.delete(event);
 
   const updateLabels = mountInstrumentLabels(labels, adapter, lock, options.signal,

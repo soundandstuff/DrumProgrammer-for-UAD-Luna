@@ -71,6 +71,20 @@ async function check(browser) {
   await page.keyboard.up('ArrowRight');
   await expanded.waitFor();
   await expectBeat(0.5);
+
+  // A lone release on a slider belongs to the slider, not the selected hits.
+  await page.locator('#zoom').focus();
+  await page.keyboard.up('ArrowRight');
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => clip.midi.notes.items.find(n => n.pitch === 42)?.startTick / Luna.TICKS_PER_BEAT), 0.5);
+
+  // A press whose release was lost while the window was unfocused must not swallow the next lone release.
+  await canvas.focus();
+  await page.keyboard.down('ArrowRight');
+  await expectBeat(0.75);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.keyboard.up('ArrowRight');
+  await expectBeat(1);
 }
 
 chromium.launch({ executablePath: process.env.CHROME_PATH }).then(async browser => {
