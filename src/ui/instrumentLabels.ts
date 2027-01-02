@@ -19,7 +19,8 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
                                       onSelect: (pitch: number, additive: boolean) => void,
                                       onGroup: (group: GroupRow, additive: boolean) => void,
                                       onCollapse: (group: GroupRow, collapsed: boolean) => void,
-                                      onMix: (edit: () => Promise<void>) => void) {
+                                      onMix: (edit: () => Promise<void>) => void,
+                                      gridOwnsArrows: () => boolean) {
   const list = document.createElement('div');
   // Keep the focused field outside the recycled rows so filtering can move it without blurring.
   const editor = document.createElement('div');
@@ -101,9 +102,12 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
     toggle.textContent = group.collapsed ? '▸' : '▾';
     toggle.setAttribute('aria-expanded', String(!group.collapsed));
     toggle.setAttribute('aria-label', (group.collapsed ? 'Expand ' : 'Collapse ') + group.name);
-    toggle.onclick = () => onCollapse(group, !group.collapsed);
+    toggle.onclick = () => {
+      toggle.focus({ preventScroll: true });
+      onCollapse(group, !group.collapsed);
+    };
     toggle.onkeydown = event => {
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      if (gridOwnsArrows() || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
       event.preventDefault();
       onCollapse(group, event.key === 'ArrowLeft');
     };

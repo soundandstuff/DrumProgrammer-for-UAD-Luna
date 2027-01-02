@@ -290,7 +290,17 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     canvas.style.cursor = drawing ? 'crosshair' : '';
     refreshView(offset);
   }
-  selectTool.addEventListener('click', () => setTool(false), options);
+
+  // WebKit can restore focus to a disclosure button when LUNA reactivates the window.
+  let gridOwnsArrows = false;
+  function focusGrid() {
+    gridOwnsArrows = true;
+    canvas.focus({ preventScroll: true });
+  }
+  selectTool.addEventListener('click', () => {
+    focusGrid();
+    setTool(false);
+  }, options);
   drawTool.addEventListener('click', () => setTool(true), options);
   let previewBeats: Map<string, number> | undefined;
   let previewVelocities: Map<string, number> | undefined;
@@ -549,7 +559,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       for (const hit of hits) if (pitches.has(hit.pitch)) ids.add(hit.id);
       return ids;
     }),
-    (group, closed) => collapse([group], closed), editMix);
+    (group, closed) => {
+      gridOwnsArrows = false;
+      collapse([group], closed);
+    }, editMix, () => gridOwnsArrows);
 
   const reorder = mountRowReorder(labels, main, options.signal, canReorder, changeOrder, (menu, row) => {
     if (row.children) return;
@@ -1076,6 +1089,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   const shortcuts: Record<string, HitAction> = { c: 'Copy', x: 'Cut', v: 'Paste', d: 'Duplicate' };
   window.addEventListener('keydown', event => {
     if (event.isComposing || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+    if (event.key === 'Tab') gridOwnsArrows = false;
     if (event.key === 'Escape' && rowStep) {
       event.preventDefault();
       return cancelRowStep();
@@ -1135,8 +1149,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return;
     }
     if (direction || key === 'delete' || key === 'backspace') {
-      if (!selected.size || (blocking() && !pendingRowActions()) || engine.pendingPlan) return;
+      if (!selected.size) return;
       event.preventDefault();
+      if (engine.pendingPlan) return report('Finish the map switch first.', true);
+      if (blocking() && !pendingRowActions()) return report('Editor busy. Try again.', true);
       const timed = event.altKey;
       const editSelection = () => {
         if (!selected.size) return;
@@ -1331,6 +1347,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     return commitQueued(async () => {
       const result = await engine.applyNoteEdit(label, edit, adapter.clipBounds);
       if (options.signal.aborted) return;
+      if (result.clamped) return report('Cannot nudge past the clip boundary.', true);
       if (preview && 'pitches' in edit && result.skipped < edit.pitches.size)
         void previewHit(edit.pitches.get(preview.id)!, preview.velocity).catch(report);
       if ('draft' in edit && edit.draft) {
@@ -1419,6 +1436,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }, options);
 
   canvas.addEventListener('pointerdown', event => {
+    focusGrid();
     if (!runningQueued && (rowStep || stepQueue) && event.button === 0) {
       const origin = point(event);
       const { shiftKey, altKey, metaKey, ctrlKey } = event;

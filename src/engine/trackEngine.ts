@@ -310,7 +310,8 @@ export class TrackEngine {
       });
     } else if (ids.size && edit.kind === 'nudge') {
       const starts = planNudge(rendered, ids, edit.deltaBeats, bounds);
-      if (starts.size) await this.edit(label, { notes: this.doc.notes.map(n => starts.has(n.id)
+      if (!starts.size) return { skipped, clamped: true };
+      await this.edit(label, { notes: this.doc.notes.map(n => starts.has(n.id)
         ? { ...n, baseStartBeats: starts.get(n.id)!, manualTiming: true } : n) });
     }
     return { skipped };

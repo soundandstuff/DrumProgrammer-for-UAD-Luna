@@ -452,8 +452,10 @@ Use `npm run dev` to rebuild on save. With LUNA running, use `npm run serve`
 in another terminal and open <http://localhost:8790/> for a browser preview.
 
 After `npm run build`, run `node tests/instrumentLabels.cjs` to check instrument
-renaming, reset and audition in a browser. The test requires Playwright and
-Chromium. If Playwright is installed elsewhere, set `NODE_PATH` to its parent
+renaming, reset and audition in a browser. Run `node tests/hitEditing.cjs` for
+hit editing and `node tests/nudgeFocus.cjs` for arrow-key focus in grouped
+rows. These tests require Playwright and Chromium. If Playwright is installed
+elsewhere, set `NODE_PATH` to its parent
 `node_modules` directory. To use system Chrome, set `CHROME_PATH` to its executable.
 
 ### Install in LUNA
