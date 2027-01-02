@@ -17,6 +17,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Undoing or redoing a row mute or solo no longer adds a new
+  **Apply row mute/solo** step that clears Redo (#49). Row buttons now follow
+  the restored notes. Hits added or changed directly in LUNA keep their own
+  mute settings instead of being muted to match the row.
 - Drum Programmer stops the entire edit if it would delete or unmute a hit
   covered by a higher MIDI clip. This prevents duplicate hits after moves
   and partially applied changes when using **Clear Mute/Solo**.
