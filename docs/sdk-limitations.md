@@ -18,6 +18,32 @@ reports as unavailable until it has loaded. While it is unavailable, the
 Note Length dialog disables the milliseconds unit; grid and beat values
 stay available.
 
+## Deleting or unmuting hits under overlapping MIDI clips
+
+**Affects:** deleting hits, moving hits, drum map and articulation changes,
+Note Length edits, variant switches, and unmuting hits in a lower MIDI clip
+covered by a higher MIDI clip on the same playlist.
+
+A higher MIDI clip on the same playlist can cause LUNA to silently ignore
+deletions and unmuting in the lower clip. The SDK's `deleteNotes` selects
+notes and runs `clear`. Its `setMuted` selects notes and runs `mute_notes`.
+The internal cause in LUNA is unknown. Moving a hit can leave the original
+in place while adding a second hit at the destination.
+
+Live tests in LUNA confirmed this with full coverage, regardless of whether
+the hit was imported or a hit in the higher clip started at the same time.
+Partial coverage has not been verified live. Drum Programmer applies the
+same rule to hits that start inside the overlap.
+
+If an edit would delete or unmute even one covered hit, Drum Programmer
+stops the entire edit before writing. This includes moving hits, drum map
+and articulation changes, Note Length edits that replace hits, variant
+switches, and unmuting through row controls or **Clear Mute/Solo**.
+Move the covering clip aside in LUNA and try again.
+
+Adding hits, muting, and velocity-only changes still work. Hits in the top
+clip and hits starting outside the overlap remain editable.
+
 ## Loop and selection changes during MIDI edits
 
 **Affects:** articulation changes, deleting and moving hits, and other edits

@@ -29,6 +29,20 @@ function midiClips(lanes: Luna.Playlist[]) {
   return lanes.flatMap(lane => lane.clips.items.filter(c => c.clipType.value === 'midi'));
 }
 
+// LUNA silently skips deleting and unmuting covered notes.
+function checkCoverage(lanes: Luna.Playlist[], clip: Luna.Clip, notes: Luna.Note[], action: 'delete' | 'unmute') {
+  if (!notes.length) return;
+  const lane = lanes.find(lane => lane.clips.items.includes(clip));
+  if (!lane) throw new Error('Playlist changed, retry the edit');
+  const higher = midiClips([lane]).filter(other => (other.layer.value ?? 0) > (clip.layer.value ?? 0));
+  for (const note of notes) {
+    const tick = (clip.start.value ?? 0) + note.startTick;
+    if (higher.some(c => c.start.value! <= tick && tick < c.stop.value!))
+      throw new Error('LUNA cannot ' + action + ' MIDI ' + note.pitch + ' at clip beat ' + note.startTick / beat +
+        ' because it is covered by a higher MIDI clip. Move the covering clip aside in LUNA and try again.');
+  }
+}
+
 function read(clips: Luna.Clip[]) {
   return clips.flatMap(clip => clip.midi.notes.items.map(note => ({
     key: `${clip.id}:${note.rowid}`, clipId: clip.id, note,
@@ -386,8 +400,7 @@ export class LunaAdapter {
       if (id === this.activeVariantId) return;
       const variant = this.variantStore.get(track, id);
       if (!variant) return;
-      await this.saveVariant(track);
-      await this.applyVariant(variant);
+      await this.applyVariant(variant, true);
     });
   }
 
@@ -418,7 +431,7 @@ export class LunaAdapter {
     });
   }
 
-  private async applyVariant({ id, doc, clips }: EditVariant) {
+  private async applyVariant({ id, doc, clips }: EditVariant, saveCurrent = false) {
     const created = new Set(this.store.value<string[]>(doc.trackId, 'createdClips').value);
     const notes: Target[] = [];
     for (const clip of this.clips) {
@@ -445,7 +458,7 @@ export class LunaAdapter {
     if (rendered.some((n, i) => n.velocity !== velocities.get(next.notes[i].id)))
       next.notes = next.notes.map((n, i) => rendered[i].velocity === velocities.get(n.id) ? n
         : { ...n, baseVelocity: velocities.get(n.id)!, manualVelocity: true });
-    await this.commit('Switch variant', next, notes, id);
+    await this.commit('Switch variant', next, notes, { id, saveCurrent });
     this.engine.loadFromClips(doc.trackId, read(this.clips).map(r => ({
       ...r, id: this.ids[r.key], startBeats: r.tick / beat,
     })), doc.map, next);
@@ -1022,45 +1035,68 @@ export class LunaAdapter {
     }
   }
 
-  private async commit(label: string, doc: Document, notes: Target[] | null, variantId?: string, draft?: ClipDraft) {
-    const before = read(this.clips);
-    const current = midiClips(this.playlists(this.track));
-    const prior = parseSaved(this.store.value<unknown>(doc.trackId, 'state').value);
-    if (this.writing || this.disposed || this.track !== this.session.focusedTrack.value || this.track?.id !== doc.trackId ||
-        prior?.revision !== this.revision || current.length !== this.clips.length ||
-        current.some((c, i) => c !== this.clips[i]) || JSON.stringify(before) !== this.snapshot)
-      throw new Error('Track changed, retry the edit');
+  private async commit(label: string, doc: Document, notes: Target[] | null, variant?: { id: string; saveCurrent: boolean }, draft?: ClipDraft) {
+    const checkTrack = () => {
+      const before = read(this.clips);
+      const lanes = this.playlists(this.track);
+      const current = midiClips(lanes);
+      const prior = parseSaved(this.store.value<unknown>(doc.trackId, 'state').value);
+      if (this.disposed || this.track !== this.session.focusedTrack.value || this.track?.id !== doc.trackId ||
+          prior?.revision !== this.revision || current.length !== this.clips.length ||
+          current.some((c, i) => c !== this.clips[i]) || JSON.stringify(before) !== this.snapshot)
+        throw new Error('Track changed, retry the edit');
+      return { before, lanes, prior };
+    };
+    if (this.writing) throw new Error('Track changed, retry the edit');
+    const { before, lanes, prior } = checkTrack();
     if (draft) return this.createClip(draft, doc, prior);
     const revision = crypto.randomUUID();
     const ids = { ...this.ids };
     const target = new Map(notes?.map(n => [n.id, n]));
     const additions = new Map(target);
     const touched = new Set<Luna.Clip>();
+    const edits = (notes ? this.clips : []).flatMap(clip => {
+      const remove: Luna.Note[] = [];
+      const velocities: { note: Luna.Note; velocity: number }[] = [];
+      const mute: Luna.Note[] = [], unmute: Luna.Note[] = [];
+      for (const r of before) {
+        if (r.clipId !== clip.id) continue;
+        const n = target.get(ids[r.key]);
+        // Preserve incomplete hits unless explicitly removed.
+        if (!n || (r.durationBeats && shape(n) !== shape(r))) {
+          remove.push(r.note);
+          delete ids[r.key];
+        } else if (n) {
+          additions.delete(n.id);
+          if (n.velocity !== r.velocity) velocities.push({ note: r.note, velocity: n.velocity });
+          if (n.muted !== r.muted) (n.muted ? mute : unmute).push(r.note);
+        }
+      }
+      const add = Array.from(additions.values()).filter(n => n.clipId === clip.id && n.durationBeats > 0);
+      if (!(remove.length || add.length || velocities.length || mute.length || unmute.length)) return [];
+      return [{ clip, remove, add, velocities, mute, unmute }];
+    });
+    const checkEdits = (lanes: Luna.Playlist[]) => {
+      for (const { clip, remove, unmute } of edits) {
+        checkCoverage(lanes, clip, remove, 'delete');
+        checkCoverage(lanes, clip, unmute, 'unmute');
+      }
+    };
+    checkEdits(lanes);
+    const variantId = variant?.id;
     const previous = variantId ? this.activeVariantId : null;
     this.writing = true;
     let releaseLink: (() => Promise<void>) | undefined;
+    let transactionStarted = false;
     try {
+      if (variant?.saveCurrent) {
+        await this.saveVariant(doc.trackId);
+        checkEdits(checkTrack().lanes);
+      }
       releaseLink = await this.unlinkEditAndPlay();
+      transactionStarted = true;
       await this.session.transaction('Drum Programmer: ' + label, async () => {
-        for (const clip of notes ? this.clips : []) {
-          const remove: Luna.Note[] = [];
-          const velocities: { note: Luna.Note; velocity: number }[] = [];
-          const mute: Luna.Note[] = [], unmute: Luna.Note[] = [];
-          for (const r of before) {
-            if (r.clipId !== clip.id) continue;
-            const n = target.get(ids[r.key]);
-            // Preserve incomplete hits unless explicitly removed.
-            if (!n || (r.durationBeats && shape(n) !== shape(r))) {
-              remove.push(r.note);
-              delete ids[r.key];
-            } else if (n) {
-              additions.delete(n.id);
-              if (n.velocity !== r.velocity) velocities.push({ note: r.note, velocity: n.velocity });
-              if (n.muted !== r.muted) (n.muted ? mute : unmute).push(r.note);
-            }
-          }
-          const add = Array.from(additions.values()).filter(n => n.clipId === clip.id && n.durationBeats > 0);
-          if (!(remove.length || add.length || velocities.length || mute.length || unmute.length)) continue;
+        for (const { clip, remove, add, velocities, mute, unmute } of edits) {
           touched.add(clip);
           if (remove.length) await clip.midi.deleteNotes(remove);
           if (add.length) await clip.addNotes(add.map(addition));
@@ -1110,6 +1146,8 @@ export class LunaAdapter {
         return reconciled.document;
       }
     } catch (error) {
+      // A failed preflight must never restore over a concurrent edit.
+      if (!transactionStarted) throw error;
       await this.restore(touched, before, doc.trackId, prior, ids, Array.from(additions.values()));
       if (variantId && this.variantStore.active(doc.trackId) === variantId)
         await this.variantStore.activate(doc.trackId, previous);
@@ -1125,19 +1163,23 @@ export class LunaAdapter {
   private async restore(clips: Set<Luna.Clip>, before: Row[], trackId: string,
                         prior: Saved | undefined, retained: Bindings, additions: Target[]) {
     await this.refreshState(trackId);
+    const repairs = [];
+    const added = new Set(additions.map(position));
+    await Promise.all(Array.from(clips, clip => clip.midi.refresh()));
+    await this.session.client.settled();
+    for (const clip of clips) {
+      const old = before.filter(r => r.clipId === clip.id);
+      const current = read([clip]);
+      if (JSON.stringify(old) === JSON.stringify(current)) continue;
+      const remove = current.filter(r => !retained[r.key] && added.has(position(r)));
+      repairs.push({ clip, old, current, remove });
+    }
     const stored = parseSaved(this.store.value<unknown>(trackId, 'state').value);
     if (stored?.revision !== prior?.revision) {
       if (prior) await this.store.set(trackId, 'state', JSON.stringify(prior));
       else await this.store.remove(trackId, 'state');
     }
-    for (const clip of clips) {
-      await clip.midi.refresh();
-      await this.session.client.settled();
-      const old = before.filter(r => r.clipId === clip.id);
-      const current = read([clip]);
-      if (JSON.stringify(old) === JSON.stringify(current)) continue;
-      const added = new Set(additions.map(position));
-      const remove = current.filter(r => !retained[r.key] && added.has(position(r)));
+    for (const { clip, old, current, remove } of repairs) {
       const kept = new Map(current.filter(r => !remove.includes(r)).map(r => [r.key, r]));
       const missing = old.filter(r => !kept.has(r.key));
       const velocities = old.filter(r => kept.has(r.key) && kept.get(r.key)!.velocity !== r.velocity);

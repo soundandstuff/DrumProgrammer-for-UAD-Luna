@@ -15,6 +15,14 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   or articulations within an instrument. **Reset Row Order** restores the
   default order for the current view.
 
+### Fixed
+
+- Drum Programmer stops the entire edit if it would delete or unmute a hit
+  covered by a higher MIDI clip. This prevents duplicate hits after moves
+  and partially applied changes when using **Clear Mute/Solo**.
+- Variant switches stop if focus or track data changes while the current
+  variant is being saved.
+
 ## [0.5.0] - 2027-01-01
 
 ### Added
