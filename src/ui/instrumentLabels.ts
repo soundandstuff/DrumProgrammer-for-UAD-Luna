@@ -1,5 +1,6 @@
 import type { LunaAdapter } from '../luna/lunaAdapter';
 import type { EditLock } from './drumGrid';
+import { rowGrip } from './rowReorder';
 import { rowHeight } from './gridMath';
 import type { GridRow, GroupRow } from './rowFilter';
 
@@ -113,6 +114,7 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
   function createRow(group: boolean) {
     const row = document.createElement('div');
     row.className = 'instrument';
+    row.append(rowGrip());
     const name = document.createElement('button');
     name.className = 'instrument-name';
     if (group) {
@@ -147,6 +149,9 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
         else list.append(next);
         row = next;
       }
+      const grip = row.querySelector<HTMLElement>('.row-grip')!;
+      row.setAttribute('data-index', String(i));
+      grip.setAttribute('aria-label', 'Move ' + (item.children ? item.name : names[item.key] ?? item.name));
       if (item.children) return updateGroup(row, item);
       const { key, pitch, name } = item;
       const [mute, solo, label, clear, speaker] = row.querySelectorAll('button');

@@ -135,8 +135,23 @@ starts off and is saved locally.
 
 Open **Rows ▾** and turn on **Group by Instrument**. The flat view is the
 default. Each track remembers its layout across edit versions. **Hide Unused**
-and **Hide Unmapped** filter the rows before grouping. The highest visible
-pitch in each group determines its position.
+and **Hide Unmapped** filter the rows before grouping. By default, the highest
+visible pitch in each group determines its position.
+
+Drag the grip at the left of a label and release at the insertion line.
+In flat view you can move any row anywhere. In grouped view, drag a header
+to move the whole instrument, even when collapsed. Articulations move
+within their instrument. Press **Escape** to cancel a drag.
+
+Click a grip or right-click a label or header for **Move Up**, **Move Down**,
+**Move to Top** and **Move to Bottom**. You can also focus a grip and press
+**Enter**, or press **Shift+F10** on a label. Moves skip hidden rows and
+keep their saved positions. New rows appear at the end in default order.
+
+**Rows ▾ → Reset Row Order** restores the default order in the current view.
+In grouped view it resets both instruments and their articulations. The
+other view’s order and collapsed groups stay as they were. Reordering
+leaves MIDI and undo history unchanged.
 
 Click the triangle beside an instrument to collapse or expand it. With the
 triangle focused, press **Left** to collapse or **Right** to expand. Use
@@ -191,6 +206,29 @@ disappears.
   dotted timing. **Option/Alt+Left/Right** moves it by 10 ms according to the
   tempo map, even with Snap off. A group uses the position of its earliest hit
   and stops together at clip boundaries.
+
+## Note Length
+
+Choose **Rows ▾ → Show Note Lengths** or press **L** to show or hide bars
+across the track. Right-click a row label to toggle just that row. Bars
+start hidden. Each track remembers its display settings independently of undo.
+
+In **Select**, drag the end of a selected bar to snap the note-off to the
+grid. Hold **Cmd/Ctrl** for free adjustment. All selected hits change by the
+same amount, limited by the shortest hit and each clip end. Diamonds take
+priority over handles. For very short hits, zoom in or use the menu.
+
+Right-click a hit and choose **Expression ▾ → Note Length…**. **Set** accepts
+a grid value, beats or milliseconds. **Scale** accepts 10–400%. **Legato to
+Next Hit** ends each hit at the next one on its row and channel in the same
+clip, leaving the last one unchanged. **Reset Note Length** restores the
+duration before the first edit. Press **Enter** to apply or **Escape** to cancel.
+
+With one row selected, **Use as default for new hits in this row** saves the
+Set length for drawing. Copies and pastes keep their own lengths. Milliseconds
+require the tempo map and convert to beats at each hit when applied. The
+row default uses the first selected hit’s converted length. Later tempo
+changes leave the written beat lengths intact.
 
 ## Hit clipboard and articulation
 

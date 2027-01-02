@@ -4,6 +4,19 @@ Some Drum Programmer behaviour is shaped by what the LUNA Builder SDK can and
 cannot do today. This page lists each such decision, what it affects and why.
 It is updated whenever a release adds, changes or removes one.
 
+## Note Length handles and timing
+
+**Affects:** dragging the end handle of a note-length bar, and setting note
+lengths in milliseconds (since the Note Length feature).
+
+LUNA's Add On web view does not draw the CSS resize cursors (SDK evidence
+118). The length handle therefore uses a cursor supplied as an SVG image,
+with `ew-resize` as a fallback.
+
+Converting milliseconds to beats needs LUNA's tempo map, which the SDK
+reports as unavailable until it has loaded. While it is unavailable, the
+Note Length dialog disables the milliseconds unit; grid and beat values
+stay available.
 ## Deleting hits under overlapping MIDI clips
 
 **Affects:** edit-version switches, nudges, and other edits that delete or

@@ -1,3 +1,4 @@
+import { resetRowOrder, rowMove, layoutRows, visibleRows } from '../ui/rowFilter';
 import { smf } from '../../tests/smf';
 import { parseMidiFile, planMidiImport } from '../domain/midiImport';
 import { buildMidiFile } from '../domain/midiExport';
@@ -1315,7 +1316,11 @@ it('shares row layout across reloads on one track without editing the document, 
   const before = structuredClone(engine.document);
   const notes = structuredClone(mock.value(midi.path, 'row_data'));
   const undo = [...mock.undoEntries('s')];
-  const layout = { ...adapter.rowLayout, grouped: true, collapsed: ['snare'] };
+  const map = getBuiltInMap('gm')!;
+  const initial = { ...adapter.rowLayout, grouped: true, collapsed: ['snare'] };
+  const rows = layoutRows(map, visibleRows(map, [{ pitch: 42 }, { pitch: 38 }]), initial);
+  const layout = rowMove(rows, 0).move(initial, 1);
+  expect(layout.groupOrder).toEqual(['snare', 'hi-hat']);
   await adapter.setRowLayout(layout);
   expect(engine.document).toEqual(before);
   expect(session.storage.context('drum-programmer').value('kit', 'state').value).toBeUndefined();
@@ -1330,11 +1335,14 @@ it('shares row layout across reloads on one track without editing the document, 
   expect(other.rowLayout).toEqual(layout);
   const refresh = vi.fn();
   const stop = other.subscribeView(refresh, console.error);
-  await adapter.setRowLayout({ ...layout, collapsed: [] });
+  await adapter.setRowLayout(resetRowOrder(layout));
   await mock.settled();
   await secondClient.settled();
   expect(refresh).toHaveBeenCalled();
-  expect(other.rowLayout.collapsed).toEqual([]);
+  expect(other.rowLayout).toEqual(initial);
+  expect(engine.document).toEqual(before);
+  expect(mock.value(midi.path, 'row_data')).toEqual(notes);
+  expect(mock.undoEntries('s')).toEqual(undo);
   stop();
   mock.addTrack('s', 'second', { trackType: 'instrument' });
   mock.selectTrack('s', 'second');
@@ -1342,4 +1350,42 @@ it('shares row layout across reloads on one track without editing the document, 
   await secondClient.settled();
   await vi.waitFor(() => expect(other.trackId).toBe('second'));
   expect(other.rowLayout.grouped).toBe(false);
+});
+
+it('round-trips a muted channel 10 length edit through history and reload without touching hidden hits', async () => {
+  const { adapter, engine, midi, mock, session } = await setup([42], false, undefined, [38]);
+  const beat = Luna.TICKS_PER_BEAT;
+  await midi.setMuted([midi.notes.items.find(n => n.pitch === 42)!], true);
+  await vi.waitFor(() => expect(engine.document.notes.some(n => n.userMuted)).toBe(true));
+  await engine.setInitialSourceMap('gm');
+  const store = session.storage.context('drum-programmer');
+  const snapshot = () => ({ data: mock.value(midi.path, 'row_data'), state: store.value('kit', 'state').value });
+  await session.musical.setTempo(60, 0.5 * beat);
+  await vi.waitFor(() => expect(session.musical.timeline.tempoAt(beat)).toBe(60));
+  const before = snapshot();
+  const hidden = midi.notes.items.find(n => n.pitch === 38)!;
+  const noteIds = engine.document.notes.map(n => n.id);
+  mock.transactions.length = 0;
+  const result = await engine.applyExpression('Note Length', { kind: 'length', noteIds,
+    length: { kind: 'set', unit: 'ms', value: 250 } }, adapter.clipBounds, adapter.lengthShift);
+  expect(mock.transactions).toEqual(['begin', 'commit']);
+  expect(result.skipped).toBe(1);
+  const after = snapshot();
+  const edited = { pitch: 42, channel: 9, startTick: 0.3 * beat, stopTick: 0.65 * beat, velocity: 83, muted: true };
+  expect(midi.notes.items).toContainEqual(expect.objectContaining(edited));
+  expect(midi.notes.items).toContainEqual(hidden);
+
+  // MockEngine does not replay transactions. Restore both halves of each history entry.
+  for (const [revision, duration] of [[before, 1000 / beat], [after, 0.35]] as const) {
+    mock.setValue(midi.path, 'row_data', revision.data);
+    await store.set('kit', 'state', revision.state);
+    mock.setValue(session.path, 'undo_uid', revision === before ? 'undo' : 'redo');
+    await vi.waitFor(() => expect(engine.document.notes.find(n => n.userMuted)?.durationBeats).toBe(duration));
+  }
+  const reopened = new LunaAdapter(session);
+  onTestFinished(() => reopened.dispose());
+  await reopened.start();
+  expect(reopened.engine.document.notes.find(n => n.userMuted)?.lengthEdit).toEqual({ originalBeats: 1000 / beat });
+  expect(midi.notes.items).toContainEqual(expect.objectContaining(edited));
+  expect(midi.notes.items).toContainEqual(hidden);
 });
