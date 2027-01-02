@@ -1,3 +1,5 @@
+import { lengthMenu, showsLength } from './noteLength';
+import { prepareLength, type ExpressionEdit } from '../domain/noteLength';
 import { MAX_MIDI_IMPORT_BYTES, parseMidiFile } from '../domain/midiImport';
 import { mountMidiImport } from './midiImport';
 import { selectAllHits, selectRowHits, type SelectableHit } from '../domain/selection';
@@ -37,7 +39,10 @@ export type EditLock = {
   commit(edit: () => Promise<unknown>): Promise<void>;
 };
 
-type Hit = SelectableHit & { row: number; beat: number; start: number; muted: boolean };
+type Hit = SelectableHit & {
+  row: number; beat: number; start: number; muted: boolean;
+  duration: number; stop: number; showLength: boolean;
+};
 type HitDrag = {
   anchor: Hit;
   group: Hit[];
@@ -55,6 +60,7 @@ type Gesture = {
   origin: Point;
   before: Set<string>;
   drag?: HitDrag;
+  length?: { end: number; actual: number; plan: ReturnType<typeof prepareLength>; edit?: ExpressionEdit };
   paint?: {
     row: number; first: number; step: number; direction?: DragAxis;
     edit: Extract<NoteEdit, { kind: 'insert' }>;
@@ -139,6 +145,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   let expanded: number[] = [];
   let layout = adapter.rowLayout;
   const rowsMenu = mountPopover(document.getElementById('rows-menu')!, options.signal);
+  const lengths = input('show-lengths');
+  let context: HTMLDialogElement | undefined;
+  let lengthPreview: Map<string, number> | undefined;
   const grouped = rowsMenu.panel.querySelector('input')!;
   const [collapseAll, expandAll, resetOrder] = rowsMenu.panel.querySelectorAll('button');
 
@@ -150,6 +159,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function saveLayout(next: typeof layout) {
     if (trackId !== adapter.trackId || blocking() || engine.pendingPlan) {
+      lengths.checked = !!latestLayout().showLengths;
       grouped.checked = latestLayout().grouped;
       return;
     }
@@ -159,6 +169,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const saving = layoutWrite.then(async () => {
       if (pending.track === adapter.trackId) await adapter.setRowLayout(next);
     }).then(() => true, error => {
+      lengths.checked = !!layout.showLengths;
       grouped.checked = layout.grouped;
       report(error);
       return false;
@@ -207,6 +218,12 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     saveLayout({ ...base, collapsed: [...ids] });
   }
 
+  function toggleLengths() {
+    if (afterRowStep(toggleLengths)) return;
+    const base = latestLayout();
+    saveLayout({ ...base, showLengths: !base.showLengths, lengthRows: [] });
+  }
+  lengths.addEventListener('change', toggleLengths, options);
   grouped.addEventListener('change', () => {
     const enabled = grouped.checked;
     const apply = () => saveLayout({ ...latestLayout(), grouped: enabled });
@@ -370,7 +387,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     cancelClip.hidden = !draft;
     cancelClip.disabled = disabled;
     const mixDisabled = disabled || !!engine.pendingPlan;
-    rowsMenu.trigger.disabled = grouped.disabled = mixDisabled;
+    rowsMenu.trigger.disabled = grouped.disabled = lengths.disabled = mixDisabled;
     collapseAll.disabled = expandAll.disabled = mixDisabled || !layout.grouped;
     resetOrder.disabled = mixDisabled || resetRowOrder(layout) === layout;
     if (mixDisabled && !canReorder()) reorder.cancel();
@@ -534,7 +551,19 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     }),
     (group, closed) => collapse([group], closed), editMix);
 
-  const reorder = mountRowReorder(labels, main, options.signal, canReorder, changeOrder);
+  const reorder = mountRowReorder(labels, main, options.signal, canReorder, changeOrder, (menu, row) => {
+    if (row.children) return;
+    const layout = latestLayout();
+    const item = document.createElement('button');
+    item.textContent = (showsLength(layout, row.key) ? '✓ ' : '') + 'Show Note Lengths';
+    item.onclick = () => {
+      menu.close();
+      const exceptions = new Set(latestLayout().lengthRows);
+      if (!exceptions.delete(row.key)) exceptions.add(row.key);
+      saveLayout({ ...latestLayout(), lengthRows: [...exceptions] });
+    };
+    menu.append(item);
+  });
 
   function clearPreview() {
     previewBeats = undefined;
@@ -735,6 +764,22 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const drag = gesture?.drag;
     const rowOffset = drag?.offset ?? 0;
     const delta = gesture?.delta ?? 0;
+    // Paint bars first so that even overlapping hits keep their full diamond.
+    for (const hit of hits) {
+      const preview = lengthPreview?.get(hit.id);
+      if (!hit.showLength && preview === undefined) continue;
+      const active = selected.has(hit.id);
+      const moving = active && !drag?.copy;
+      const py = rowY(moving ? previewRow(hit) + rowOffset : hit.row);
+      if (py < top - radius || py > top + height + radius) continue;
+      const start = (previewBeats?.get(hit.id) ?? hit.beat) + (moving ? delta : 0);
+      const from = left + pixel(start), to = left + pixel(Math.min(hit.stop, start + (preview ?? hit.duration)));
+      if (to < left || from > left + width || from >= to) continue;
+      ctx.fillStyle = active ? '#FFBB00' : '#BAC3CA';
+      ctx.globalAlpha = hit.muted ? 0.35 : 0.85;
+      ctx.fillRect(from, py - 1, to - from, 2);
+      if (active && !drawing) ctx.fillRect(to - 1.5, py - 5, 3, 10);
+    }
     function diamond(px: number, py: number) {
       ctx.beginPath();
       ctx.moveTo(px, py - radius);
@@ -1012,8 +1057,20 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     }
     const anchorBeat = anchor?.beat ?? Math.max(0, beat(origin.x));
     const clipboard = readClipboard().length ? { adapter, anchorBeat, snap: getSnap() } : undefined;
-    showHitMenu(event, engine.activeMap, !!selected.size, clipboard,
-      command, pitch => changeRows(0, pitch), options.signal);
+    context = showHitMenu(event, engine.activeMap, !!selected.size, clipboard,
+      command, pitch => changeRows(0, pitch), options.signal, () => {
+        context = lengthMenu(event, options.signal, adapter, [...selected], step(), changes => {
+          lengthPreview = changes;
+          redraw();
+        }, applyLength);
+      });
+  }
+
+  function applyLength(edit: ExpressionEdit) {
+    void commitQueued(async () => {
+      const result = await engine.applyExpression('Note Length', edit, adapter.clipBounds, adapter.lengthShift);
+      if (result.message) report(result.message);
+    });
   }
 
   const shortcuts: Record<string, HitAction> = { c: 'Copy', x: 'Cut', v: 'Paste', d: 'Duplicate' };
@@ -1029,7 +1086,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       stepQueue!.actions.length = 0;
       return;
     }
-    if (event.key === 'Escape' && gesture?.drag && !gesture.fader) {
+    if (event.key === 'Escape' && (gesture?.drag || gesture?.length) && !gesture.fader) {
       event.preventDefault();
       return cancel();
     }
@@ -1067,6 +1124,10 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       event.preventDefault();
       selectHits(selectAllHits);
       return;
+    }
+    if (key === 'l' && !event.repeat && !blocking() && !engine.pendingPlan) {
+      event.preventDefault();
+      return toggleLengths();
     }
     if (key === 'd' || key === 'v') {
       event.preventDefault();
@@ -1126,6 +1187,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
 
   function finishGridGesture() {
     if (!gesture) return;
+    if (gesture.length) lengthPreview = undefined;
     endLongPress(gesture);
     const { pointer } = gesture;
     gesture = undefined;
@@ -1141,6 +1203,9 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   }
 
   function refresh() {
+    context?.close();
+    canvas.classList.remove('length-handle');
+    lengthPreview = undefined;
     midiImport.refresh();
     if (owner === 'slider' && trackId === adapter.trackId) {
       refreshPending = true;
@@ -1180,6 +1245,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const filtered = trackId ? visibleRows(map, available, input('unmapped').checked, !drawing && input('unused').checked) : [];
     layout = adapter.rowLayout;
     grouped.checked = layout.grouped;
+    lengths.checked = !!layout.showLengths;
     rows = layoutRows(map, filtered, layout);
     rowMapId = engine.activeMapId;
     rowContext = { map, filtered };
@@ -1202,12 +1268,15 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     end = draft ? draft.stopTick / ticks : 0;
     for (const clip of bounds.values()) end = Math.max(end, clip.absoluteStart + clip.lengthBeats);
     const visible = new Set<string>();
-    for (const { id, pitch, clipId, startBeats, velocity, ownMuted, muted } of available) {
+    const lengthPitches = new Set(filtered.filter(row => showsLength(layout, row.key)).map(row => row.pitch));
+    for (const { id, pitch, clipId, startBeats, velocity, ownMuted, muted, durationBeats } of available) {
       const row = indices.get(pitch);
-      const beat = bounds.get(clipId)!.absoluteStart + startBeats;
+      const clip = bounds.get(clipId)!;
+      const beat = clip.absoluteStart + startBeats;
       if (row === undefined) continue;
       const { bar, beat: beatInBar } = adapter.barBeat(beat);
-      hits.push({ id, clipId, pitch, row, beat, bar, beatInBar, start: startBeats, velocity, ownMuted, muted });
+      hits.push({ id, clipId, pitch, row, beat, bar, beatInBar, start: startBeats, velocity, ownMuted, muted,
+        duration: durationBeats, stop: clip.absoluteStart + clip.lengthBeats, showLength: lengthPitches.has(pitch) });
       visible.add(id);
     }
     for (const id of selected) if (!visible.has(id)) selected.delete(id);
@@ -1319,9 +1388,21 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     return { x: event.clientX - rect.left + main.scrollLeft, y: event.clientY - rect.top + main.scrollTop };
   }
 
+  function handleAt(p: Point) {
+    if (drawing || !selected.size) return;
+    const row = yRow(p.y);
+    if (Math.abs(p.y - rowY(row)) > 5) return;
+    for (const hit of hits) {
+      if (!hit.showLength || row !== hit.row || !selected.has(hit.id)) continue;
+      const end = Math.min(hit.stop, hit.beat + hit.duration);
+      if (Math.abs(p.x - x(end)) <= 5 && !previewHitAt(p)) return { end, actual: hit.beat + hit.duration };
+    }
+  }
+
   canvas.addEventListener('pointermove', event => {
     const origin = point(event);
     const group = rows[yRow(origin.y)];
+    canvas.classList.toggle('length-handle', !!gesture?.length || (!gesture && !!handleAt(origin)));
     const hit = group?.collapsed && !gesture && previewHitAt(origin);
     const child = hit && group.children.find(row => row.pitch === hit.pitch);
     canvas.title = child ? engine.customNames[child.key] ?? child.name : '';
@@ -1332,7 +1413,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const origin = point(event);
     const group = rows[yRow(origin.y)];
     if (group?.collapsed) return collapse([group], false);
-    if (hits.some(hit => hitDiamond(origin, center(hit)))) return;
+    if (handleAt(origin) || hits.some(hit => hitDiamond(origin, center(hit)))) return;
     const paint = startPaint(origin, event);
     if (paint) editHits('Draw hit', paint.edit);
   }, options);
@@ -1387,6 +1468,13 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return redraw();
     }
     if (!lock.begin('grid')) return;
+    const length = !anchor && handleAt(origin);
+    if (length) {
+      try { canvas.setPointerCapture(event.pointerId); } catch {}
+      const plan = prepareLength(engine.getRenderedNotes(), [...selected], adapter.clipBounds);
+      gesture = { pointer: event.pointerId, origin, before: new Set(selected), delta: 0, length: { ...length, plan } };
+      return;
+    }
     const before = anchor && event.altKey ? new Set(selected) : undefined;
     const toggle = selectOnPointerDown(selected, anchor?.id, event.shiftKey);
     velocityLane.readout();
@@ -1458,6 +1546,22 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     }
     const p = point(event);
     const { drag, origin, before, paint } = gesture;
+    if (gesture.length) {
+      const handle = gesture.length;
+      const dx = p.x - origin.x;
+      handle.edit = undefined;
+      lengthPreview = undefined;
+      report('');
+      if (!dx) return redraw();
+      const target = loopBeat(handle.end + dx / zoom, event.metaKey || event.ctrlKey ? undefined : { step: step(), lines });
+      const edit: ExpressionEdit = { kind: 'length', noteIds: [...selected],
+        length: { kind: 'drag', deltaBeats: target - handle.actual } };
+      try {
+        lengthPreview = handle.plan(edit.length).changes;
+        handle.edit = edit;
+      } catch (error) { report(error); }
+      return redraw();
+    }
     if (drag) return previewDrag(gesture, p, event.shiftKey);
     if (paint) {
       const dx = p.x - origin.x, dy = p.y - origin.y;
@@ -1511,6 +1615,12 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
       return;
     }
     move(event);
+    if (gesture.length) {
+      const { edit } = gesture.length;
+      finishGridGesture();
+      if (edit) applyLength(edit);
+      return;
+    }
     const { delta, drag, paint } = gesture;
     if (drag) {
       const changed = !!(delta || drag.offset);

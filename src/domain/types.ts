@@ -25,6 +25,7 @@ export interface CanonicalNote {
   articulationId: ArticulationId | null;
   baseStartBeats: number;
   durationBeats: number;
+  lengthEdit?: { originalBeats: number };
   baseVelocity: number;
   manualTiming?: boolean;
   exactPitch?: number;
@@ -83,6 +84,7 @@ export interface TrackDocument {
   trackId: string;
   targetMapId: string | null;
   rowMix?: RowMix;
+  defaultLengths?: Record<string, number>;
   customNames?: Record<string, string>;
   notes: CanonicalNote[];
   transforms: {

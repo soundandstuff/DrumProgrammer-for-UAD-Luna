@@ -22,7 +22,8 @@ export function rowGrip() {
 }
 
 export function mountRowReorder(labels: HTMLElement, main: HTMLElement, signal: AbortSignal,
-                                allowed: () => boolean, apply: (change: (layout: RowLayout, rows: GridRow[]) => RowLayout) => void) {
+                                allowed: () => boolean, apply: (change: (layout: RowLayout, rows: GridRow[]) => RowLayout) => void,
+                                extra?: (dialog: HTMLDialogElement, row: GridRow) => void) {
   const options = { signal };
   const line = document.createElement('div');
   line.className = 'row-insertion';
@@ -75,6 +76,7 @@ export function mountRowReorder(labels: HTMLElement, main: HTMLElement, signal: 
     command('Move Down', from + 1);
     command('Move to Top', 0);
     command('Move to Bottom', last);
+    extra?.(dialog, source);
     dialog.onpointerdown = e => { if (e.target === dialog) dialog.close(); };
     dialog.onkeydown = e => {
       if (e.key === ' ' && e.target instanceof HTMLButtonElement) e.target.blur();

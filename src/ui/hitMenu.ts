@@ -9,12 +9,10 @@ const actions: HitAction[] = ['Copy', 'Cut', 'Paste', 'Paste at Next Beat', 'Pas
 
 type PasteContext = { adapter: LunaAdapter; anchorBeat: number; snap?: LoopSnap };
 
-export function showHitMenu(event: MouseEvent, map: DrumMap, selection: boolean, clipboard: PasteContext | undefined,
-                            run: (action: HitAction, target?: number) => void,
-                            change: (pitch: number) => void, signal: AbortSignal) {
+export function contextMenu(event: MouseEvent, signal: AbortSignal, title: string) {
   const menu = document.createElement('dialog');
   menu.className = 'popover hit-menu';
-  menu.setAttribute('aria-label', 'Hit actions');
+  menu.setAttribute('aria-label', title);
   function button(label: string, disabled: boolean, click: () => void) {
     const item = document.createElement('button');
     item.textContent = label;
@@ -26,6 +24,24 @@ export function showHitMenu(event: MouseEvent, map: DrumMap, selection: boolean,
     menu.style.left = Math.max(4, Math.min(event.clientX, innerWidth - menu.offsetWidth - 4)) + 'px';
     menu.style.top = Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 4)) + 'px';
   }
+  menu.onpointerdown = e => { if (e.target === menu) menu.close(); };
+  const remove = () => menu.remove();
+  menu.onclose = () => { signal.removeEventListener('abort', remove); remove(); };
+  signal.addEventListener('abort', remove, { once: true });
+  document.body.append(menu);
+  return { menu, button, position, open() { menu.showModal(); position(); return menu; } };
+}
+
+export function showHitMenu(event: MouseEvent, map: DrumMap, selection: boolean, clipboard: PasteContext | undefined,
+                            run: (action: HitAction, target?: number) => void,
+                            change: (pitch: number) => void, signal: AbortSignal, lengths: () => void) {
+  const { menu, button, position, open } = contextMenu(event, signal, 'Hit actions');
+  button('Expression ▾', !selection, () => {
+    menu.replaceChildren();
+    button('Note Length…', false, () => { menu.close(); lengths(); });
+    position();
+    menu.querySelector('button')!.focus();
+  });
   button('Change Articulation…', !selection, () => {
     const search = document.createElement('input');
     search.type = 'search';
@@ -51,11 +67,5 @@ export function showHitMenu(event: MouseEvent, map: DrumMap, selection: boolean,
       button(label, isPaste(action) || !selection, () => { menu.close(); run(action); });
     }
   }
-  menu.onpointerdown = e => { if (e.target === menu) menu.close(); };
-  const remove = () => menu.remove();
-  menu.onclose = () => { signal.removeEventListener('abort', remove); remove(); };
-  signal.addEventListener('abort', remove, { once: true });
-  document.body.append(menu);
-  menu.showModal();
-  position();
+  return open();
 }
