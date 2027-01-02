@@ -29,11 +29,13 @@ export function readClipboard(): Copied[] {
   return [];
 }
 
-export function captureHits(adapter: LunaAdapter, selected: Set<string>, save: boolean) {
+export function captureHits(adapter: LunaAdapter, selected: Set<string>, save: 'Cut' | 'Copy' | false) {
   const { engine, clipBounds } = adapter;
   const { notes, trackId, map } = engine.document;
-  const source = engine.getRenderedNotes().flatMap((n, i) =>
-    selected.has(n.id) && editable(n, clipBounds) ? [{
+  const rendered = engine.getRenderedNotes();
+  const ids = new Set(rendered.filter(n => selected.has(n.id) && editable(n, clipBounds)).map(n => n.id));
+  const source = rendered.flatMap((n, i) =>
+    ids.has(n.id) || (save === 'Cut' && n.link && ids.has(n.link.parentId) && editable(n, clipBounds)) ? [{
       ...n, userMuted: notes[i].userMuted, absolute: Math.round(clipBounds.get(n.clipId)!.absoluteStart * beat) + n.tick,
     }] : []).sort((a, b) => a.absolute - b.absolute);
   if (!source.length) throw new Error('Select editable hits first');

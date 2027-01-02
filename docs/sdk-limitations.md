@@ -4,6 +4,16 @@ Some Drum Programmer behaviour is shaped by what the LUNA Builder SDK can and
 cannot do today. This page lists each such decision, what it affects and why.
 It is updated whenever a release adds, changes or removes one.
 
+## Linked choke mute and undo
+
+LUNA stores mute on individual MIDI notes. The SDK has no parent–choke
+link and reports external edits after they happen. Drum Programmer can
+mute both notes together with its row controls. When you mute or unmute
+the parent in LUNA, Drum Programmer updates the linked choke in a separate
+undo step on the focused track. It skips this update during undo and redo
+to preserve redo history. Undoing just the follow-up edit can therefore
+leave the two notes with different mute states in LUNA.
+
 ## Note Length handles and timing
 
 **Affects:** dragging the end handle of a note-length bar, and setting note

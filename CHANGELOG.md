@@ -8,7 +8,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Cymbal Choke** stops selected hits with a linked choke articulation
   or a shorter note. Preview the timing and method for each row, or
-  remove a choke to restore the original hit.
+  remove a choke to restore the original hit. Automatic mode recognizes
+  Cymbal Bell and its Bell 1 Choke. Switching to Note Length removes the
+  linked choke even on short hits. Cutting a parent includes its choke,
+  and muting the parent in LUNA also mutes the linked note.
 - **Note Length** shows note-off bars by track or row. Drag selected ends,
   set or scale durations, join hits with legato, or save a row default.
 - **Grouped drum rows** lets you collapse instruments into summary lanes,

@@ -1116,7 +1116,7 @@ it('cuts only after saving audible hits and pastes at the playhead without distu
   const hidden = before.find(n => n.tick < 0)!;
   const selected = new Set([kick.id, snare.id, hidden.id]);
   const cut = () => engine.applyNoteEdit('Cut', {
-    kind: 'delete', noteIds: captureHits(adapter, selected, true).noteIds,
+    kind: 'delete', noteIds: captureHits(adapter, selected, 'Cut').noteIds,
   }, adapter.clipBounds);
   setItem.mockImplementationOnce(() => { throw new Error('Storage full'); });
   expect(cut).toThrow('Storage full');
@@ -1383,4 +1383,37 @@ it('moves a generated choke with its parent, undoes removal and remaps both hits
   await vi.waitFor(() => expect(engine.document.notes.find(n => n.link)?.link?.parentId).toBe(noteIds[0]));
   await engine.requestMapSwitch(getBuiltInMap('ggd-mm2')!);
   expect(midi.notes.items.map(n => n.pitch).sort()).toEqual([58, 59]);
+});
+
+it('writes linked mutes for row controls and external parent mute changes', async () => {
+  const { adapter, engine, midi } = await setup([49]);
+  await engine.setInitialSourceMap('ml-drums');
+  const noteIds = [engine.document.notes[0].id];
+  await engine.applyExpression('Choke', { kind: 'choke', noteIds,
+    options: { method: 'auto', unit: 'grid', value: 0.25 } }, adapter.clipBounds);
+  const states = () => midi.notes.items.map(n => n.muted);
+  await engine.toggleRowMute(49);
+  expect(states()).toEqual([true, true]);
+  await engine.clearRowMix();
+  expect(states()).toEqual([false, false]);
+  for (const muted of [true, false]) {
+    await midi.setMuted([midi.notes.items[0]], muted);
+    await vi.waitFor(() => expect(states()).toEqual([muted, muted]));
+  }
+});
+
+it('cuts the linked choke with its parent and pastes a new pair', async () => {
+  const { adapter, engine } = await setup([49]);
+  await engine.setInitialSourceMap('ml-drums');
+  const noteIds = [engine.document.notes[0].id];
+  await engine.applyExpression('Choke', { kind: 'choke', noteIds,
+    options: { method: 'auto', unit: 'grid', value: 0.25 } }, adapter.clipBounds);
+  let saved = '';
+  vi.stubGlobal('localStorage', { setItem: (_: string, value: string) => { saved = value; }, getItem: () => saved });
+  const cut = captureHits(adapter, new Set(noteIds), 'Cut');
+  await engine.applyNoteEdit('Cut', { kind: 'delete', noteIds: cut.noteIds }, adapter.clipBounds);
+  const paste = preparePaste(adapter, 'Paste', readClipboard(), 0, 0.25, { target: 0 });
+  await engine.applyNoteEdit('Paste', paste.resolve([]), adapter.clipBounds);
+  const [parent, child] = engine.getRenderedNotes();
+  expect(child).toMatchObject({ pitch: 61, link: { parentId: parent.id } });
 });

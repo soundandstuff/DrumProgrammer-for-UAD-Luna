@@ -85,3 +85,18 @@ it('links copies to fresh parents and keeps a lone copied choke independent', as
   await engine.applyNoteEdit('Delete', { kind: 'delete', noteIds: ['a', copy.id] }, bounds);
   expect(engine.document.notes.map(n => n.link)).toEqual([undefined]);
 });
+
+it('replaces a linked choke even when the parent already ends before the requested stop', async () => {
+  const { engine, choke } = setup({ ...hit, pitch: 49, durationBeats: 0.25 });
+  const length = { ...auto, method: 'length' } as const;
+  expect((await choke(length)).message).toContain('Already short enough');
+  await choke();
+  expect((await choke(length)).skipped).toBe(0);
+  expect(engine.document.notes).toHaveLength(1);
+  await choke(null);
+  expect(engine.document.notes[0].durationBeats).toBe(0.25);
+});
+
+it('pairs Cymbal Bell with Bell 1 Choke', () => {
+  expect(chokeRow(getBuiltInMap('odeholm-drums')!, 72)?.midi).toBe(73);
+});

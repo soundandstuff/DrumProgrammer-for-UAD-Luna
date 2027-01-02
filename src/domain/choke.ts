@@ -14,6 +14,7 @@ const ticks = (beats: number) => Math.round(beats * beat);
 const isChoke = (row?: DrumMapEntry) => row?.articulationId.endsWith(' choke');
 function instrument(row?: DrumMapEntry) {
   const id = instrumentOf(row).id;
+  if (id === 'custom:cymbal bell') return 'bell 1';
   return id.replace(/^custom:(bell|gong)( \d+)?(?: .*)?$/, '$1$2');
 }
 
@@ -113,9 +114,13 @@ export function prepareChoke(notes: readonly Hit[], map: DrumMap, noteIds: strin
             ...(by != null && { explicit: true }) } });
         restoreLength();
       } else {
-        if (offset >= ticks(n.durationBeats)) { skip('Already short enough'); continue; }
-        changes.set(id, offsetBeats);
-        preview.set(id, offsetBeats);
+        if (offset >= ticks(n.durationBeats)) {
+          if (!child) { skip('Already short enough'); continue; }
+          preview.set(id, n.durationBeats);
+        } else {
+          changes.set(id, offsetBeats);
+          preview.set(id, offsetBeats);
+        }
       }
       if (child) removed.add(child.id);
     }

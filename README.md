@@ -247,19 +247,24 @@ the grid and the method for each row. Press **Enter** to apply or
   For other drums, choose this method or pick an explicit **Choke by** sound.
 
 Chokes at or beyond the clip end or the next strike of the same cymbal
-on the same channel are skipped. Reapply to replace a choke. **Remove Choke**
+on the same channel are skipped. Reapply to replace a choke. Switching to
+**Note Length** removes the linked hit even if the parent already ends
+before the requested stop. **Remove Choke**
 deletes the linked hit or restores the original duration. After a manual
 length change, use **Reset Note Length** instead.
 
 Moving, muting or deleting a parent hit affects its linked choke. Changing
 the parent’s articulation retargets an automatic choke when a match exists.
 An explicit choice stays fixed. Moving the choke alone detaches it.
+If you mute or unmute the parent in LUNA while Drum Programmer is open on
+that track, the linked choke follows in a separate undo step.
 
 ## Hit clipboard and articulation
 
 - **Cmd/Ctrl+C** copies the selected hits with their audible timing and velocity.
   Copy a hit and its choke together to preserve the link. A choke copied
-  alone becomes independent. **Cmd/Ctrl+X** cuts the selected hits. The panel
+  alone becomes independent. **Cmd/Ctrl+X** cuts the selected hits and
+  includes each parent’s linked choke automatically. The panel
   and floating window share a private clipboard. Your system clipboard stays unchanged.
 - **Cmd/Ctrl+V** and **Paste at Playhead** use the playhead position. With
   Snap on, the first hit aligns to the grid.

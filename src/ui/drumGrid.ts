@@ -1011,7 +1011,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
           return;
         }
         const save = action === 'Copy' || action === 'Cut';
-        const capture = captureHits(adapter, selected, save);
+        const capture = captureHits(adapter, selected, save && action);
         if (save) {
           if (action === 'Cut') editHits('Cut hits', { kind: 'delete', noteIds: capture.noteIds });
           else report('Copied hits: ' + capture.hits.length, true);

@@ -863,14 +863,15 @@ export class LunaAdapter {
         ...r, id: this.ids[r.key], startBeats: r.tick / beat,
       })), source ?? getBuiltInMap('gm')!, restore ? saved?.doc ?? null : undefined);
       // Undo and redo replay a recorded state. Reconciling it would push a new edit and drop redo.
-      if (this.engine.hasRowMix && !replay) {
-        const desired = new Map(this.engine.getRenderedNotes().map(n => [n.id, n.muted]));
+      const mix = this.engine.hasRowMix;
+      if (!replay && (mix || expected.some(n => n.link))) {
+        const desired = new Map(this.engine.getRenderedNotes().filter(n => mix || n.link).map(n => [n.id, n.muted]));
         const notes = rows.map(({ key, note, ...row }) => ({
           ...row, id: this.ids[key], muted: desired.get(this.ids[key]) ?? row.muted,
         }));
         if (notes.some((n, i) => n.muted !== rows[i].muted)) {
           try {
-            const reconciled = await this.commit('Apply row mute/solo', this.engine.document, notes);
+            const reconciled = await this.commit(mix ? 'Apply row mute/solo' : 'Sync choke mute', this.engine.document, notes);
             if (reconciled) this.engine.loadFromClips(track.id, read(clips).map(r => ({
               ...r, id: this.ids[r.key], startBeats: r.tick / beat,
             })), reconciled.map, reconciled);
