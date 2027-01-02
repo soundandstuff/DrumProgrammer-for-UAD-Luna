@@ -874,25 +874,9 @@ export class LunaAdapter {
       this.snapshot = snapshot;
       this.engine.loadFromClips(track.id, rows.map(r => ({
         ...r, id: this.ids[r.key], startBeats: r.tick / beat,
-      })), source ?? getBuiltInMap('gm')!, restore ? saved?.doc ?? null : undefined);
-      // Undo and redo replay a recorded state. Reconciling it would push a new edit and drop redo.
-      const mix = this.engine.hasRowMix;
-      if (!replay && (mix || expected.some(n => n.link))) {
-        const desired = new Map(this.engine.getRenderedNotes().filter(n => mix || n.link).map(n => [n.id, n.muted]));
-        const notes = rows.map(({ key, note, ...row }) => ({
-          ...row, id: this.ids[key], muted: desired.get(this.ids[key]) ?? row.muted,
-        }));
-        if (notes.some((n, i) => n.muted !== rows[i].muted)) {
-          try {
-            const reconciled = await this.commit(mix ? 'Apply row mute/solo' : 'Sync choke mute', this.engine.document, notes);
-            if (reconciled) this.engine.loadFromClips(track.id, read(clips).map(r => ({
-              ...r, id: this.ids[r.key], startBeats: r.tick / beat,
-            })), reconciled.map, reconciled);
-          } catch (error) {
-            if (!this.disposed) this.report(error);
-          }
-        }
-      }
+      })), source ?? getBuiltInMap('gm')!, restore ? saved?.doc ?? null : undefined, saved?.doc);
+      // History can precede several MIDI pushes. Row and linked-note mute writes
+      // belong only in explicit user edits, never in sync.
     } else if (clipsChanged || changed) refresh();
     if (changed && !restore && !replay && this.engine.sourceMapConfirmed) {
       if (map && map.id !== this.engine.activeMapId) await this.engine.requestMapSwitch(map);

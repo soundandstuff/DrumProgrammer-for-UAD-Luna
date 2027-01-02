@@ -47,6 +47,15 @@ function normalizeMix(mix?: RowMix): RowMix | undefined {
   if (muted.length || solo.length) return { muted, solo };
 }
 
+function deriveRowMix(stored: RowMix | undefined, notes: Input[]) {
+  if (!stored) return;
+  const audible = new Set(notes.filter(n => !n.muted).map(n => n.pitch));
+  const muted = stored.muted.filter(p => !audible.has(p));
+  // Solos act together. Any audible hit outside the set contradicts the whole set.
+  const solo = [...audible].every(p => stored.solo.includes(p)) ? stored.solo : [];
+  return normalizeMix({ muted, solo });
+}
+
 export function render(doc: Document) {
   const notes = applyScopedTransforms(doc.notes, doc.transforms);
   // A null target means the imported voicing, including alternative pitches.
@@ -104,13 +113,18 @@ export class TrackEngine {
 
   private notify() { this.listeners.forEach(listener => listener()); }
 
-  loadFromClips(trackId: string, notes: Input[], map: DrumMap, saved?: Document | null) {
+  loadFromClips(trackId: string, notes: Input[], map: DrumMap, saved?: Document | null,
+                storedMutes?: Pick<Document, 'rowMix' | 'notes'>) {
     if (this.busy) throw new Error('Edit in progress');
     const previous = saved === undefined && this.doc?.trackId === trackId ? this.doc : saved;
     const old = new Map(previous ? render(previous).map(n => [n.id, n]) : []);
     const imported = canonicalizeNotes(notes, previous?.map ?? map);
     const bases = new Map(previous?.notes.map(n => [n.id, n]));
     const live = new Map(notes.map(n => [n.id, n]));
+    // Recheck the stored mix on every chunk, even if an earlier chunk hid it.
+    const mixSource = storedMutes ?? previous;
+    const rowMix = deriveRowMix(mixSource?.rowMix, notes);
+    const individual = rowMix && new Map(mixSource?.notes.map(n => [n.id, n.userMuted]));
     const next = imported.map((note, i) => {
       const row = notes[i], last = old.get(note.id), base = bases.get(note.id);
       if (!previous) return { ...note, userMuted: row.muted };
@@ -137,15 +151,39 @@ export class TrackEngine {
       if (!velocityChanged) note.baseVelocity = base.baseVelocity;
       if (moved || base.manualTiming) note.manualTiming = true;
       if (velocityChanged || base.manualVelocity) note.manualVelocity = true;
-      return { ...note, userMuted: row.muted === last.muted ? base.userMuted : row.muted };
+      // Start with the individual flag from before the row control was applied.
+      // A partial replay may have temporarily exposed a row mute as an individual mute.
+      const userMuted = row.muted && (individual?.get(note.id) ?? base.userMuted);
+      return { ...note, userMuted };
     });
     this.doc = {
       version: 1, trackId, map: structuredClone(map), sourceMapId: map.id,
       targetMapId: null, transforms: [], decisions: [],
-      ...previous, notes: next, rowMix: normalizeMix(previous?.rowMix),
+      ...previous, notes: next, rowMix,
       // Saved documents from before source selection already have a configured map.
       sourceMapConfirmed: previous?.sourceMapConfirmed ?? !!previous,
     };
+    // Keep every host mute no longer explained by a row or remap. Conversely,
+    // a host unmute can override a remap mute at the hit's current pitch.
+    if (rowMix || this.doc.targetMapId) {
+      const rendered = render({ ...this.doc, transforms: [] });
+      rendered.forEach((hit, i) => {
+        if (hit.muted === notes[i].muted) return;
+        if (notes[i].muted) {
+          const note = next[i];
+          const exactPitch = note.exactPitch;
+          if (exactPitch != null) {
+            delete note.exactPitch;
+            const [restored] = render({ ...this.doc, transforms: [], notes: [note] });
+            if (restored.muted && restored.pitch === notes[i].pitch) return;
+            note.exactPitch = exactPitch;
+          }
+          note.userMuted = true;
+        } else next[i].exactPitch = notes[i].pitch;
+      });
+    } else {
+      next.forEach((note, i) => { note.userMuted = notes[i].muted; });
+    }
     if (!previous || saved) this.pending = undefined;
     if (this.pending) this.preview(this.pending.map, this.pending.decisions);
     else this.notify();
