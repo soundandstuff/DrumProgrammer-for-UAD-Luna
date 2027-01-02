@@ -28,6 +28,7 @@ export function chokeRow(map: DrumMap, pitch: number) {
 
 export function linkedPitch(map: DrumMap, child: { pitch: number; link?: CanonicalNote['link'] },
                             oldPitch: number, newPitch: number) {
+  if (child.link?.kind === 'ornament') return newPitch;
   if (child.link?.explicit || newPitch === oldPitch) return child.pitch;
   const row = chokeRow(map, newPitch);
   if (!row) throw new Error('No matching choke articulation. Remove the choke first.');
@@ -37,7 +38,7 @@ export function linkedPitch(map: DrumMap, child: { pitch: number; link?: Canonic
 export function prepareChoke(notes: readonly Hit[], map: DrumMap, noteIds: string[], bounds: Bounds) {
   const rows = new Map(map.entries.map(e => [e.midi, e]));
   const byId = new Map(notes.map(n => [n.id, n]));
-  const children = new Map(notes.flatMap(n => n.link ? [[n.link.parentId, n] as const] : []));
+  const children = new Map(notes.flatMap(n => n.link?.kind === 'choke' ? [[n.link.parentId, n] as const] : []));
   const occupied = new Map(notes.map(n => [position(n.clipId, n.pitch, n.tick), n.id]));
   const absolute = (n: Hit) => ticks(bounds.get(n.clipId)!.absoluteStart) + n.tick;
   const group = (n: Hit) => (rows.has(n.pitch) ? instrument(rows.get(n.pitch)) : n.pitch) + ':' + n.channel;
@@ -65,7 +66,7 @@ export function prepareChoke(notes: readonly Hit[], map: DrumMap, noteIds: strin
         skip('Hidden or incomplete'); continue;
       }
       if (n.link) {
-        if (!options && !ids.has(n.link.parentId)) removed.add(id);
+        if (!options && n.link.kind === 'choke' && !ids.has(n.link.parentId)) removed.add(id);
         continue;
       }
       function restoreLength() {

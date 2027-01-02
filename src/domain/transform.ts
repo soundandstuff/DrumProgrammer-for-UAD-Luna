@@ -170,6 +170,9 @@ function renderNote(
     }
   }
 
+  if (note.velocityShape?.kind === 'ghost')
+    velocity = Math.max(1, Math.min(127, Math.round(note.velocityShape.velocity)));
+
   // Split and trimmed clips retain hidden notes before their start.
   // Keep those notes in place; explicit moves update baseStartBeats.
   startBeats = note.baseStartBeats < 0 ? note.baseStartBeats : Math.max(0, startBeats);

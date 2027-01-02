@@ -43,9 +43,13 @@ export type Hit = RenderedNote & { pitch: number };
 const ticks = (beats: number) => Math.round(beats * beat);
 export const position = (clipId: string, pitch: number, tick: number) => [clipId, pitch, tick].join(':');
 
-export function editable(note: RenderedNote, bounds: Bounds) {
+export function inClip(note: RenderedNote, bounds: Bounds) {
   const clip = bounds.get(note.clipId);
-  return !!clip && note.durationBeats > 0 && note.tick >= 0 && note.tick < ticks(clip.lengthBeats);
+  return !!clip && note.tick >= 0 && note.tick < ticks(clip.lengthBeats);
+}
+
+export function editable(note: RenderedNote, bounds: Bounds) {
+  return note.durationBeats > 0 && inClip(note, bounds);
 }
 
 export function clipAt(bounds: Bounds, absoluteBeat: number) {

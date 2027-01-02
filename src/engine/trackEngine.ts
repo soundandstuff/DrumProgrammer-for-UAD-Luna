@@ -1,4 +1,5 @@
 import { linkedPitch, prepareChoke } from '../domain/choke';
+import { prepareOrnament } from '../domain/ornaments';
 import { planLength, type ExpressionEdit, type Shift } from '../domain/noteLength';
 import { mappedRows } from '../domain/rowLayout';
 import {
@@ -22,6 +23,10 @@ type Decisions = Document['decisions'];
 type Input = RawNote & { muted: boolean };
 type Commit = (label: string, doc: Document, notes: ClipNote[] | null, draft?: ClipDraft) => Promise<Document | void>;
 export type ClipNote = ReturnType<typeof render>[number];
+
+function ornamentParents(notes: CanonicalNote[]) {
+  return new Set(notes.flatMap(n => n.link?.kind === 'ornament' ? [n.link.parentId] : []));
+}
 
 function moveDelta(rendered: RenderedNote[], ids: Set<string>, deltaBeats: number) {
   for (const note of rendered) {
@@ -144,14 +149,18 @@ export class TrackEngine {
       if (base.lengthEdit && Math.round(row.durationBeats * LUNA_TICKS_PER_BEAT) ===
           Math.round(last.durationBeats * LUNA_TICKS_PER_BEAT)) note.lengthEdit = { ...base.lengthEdit };
       if (note.lengthEdit && base.chokedByLength) note.chokedByLength = true;
+      if (!velocityChanged) {
+        if (base.velocityShape) note.velocityShape = base.velocityShape;
+        note.baseVelocity = base.baseVelocity;
+      }
       if (base.link) {
         const parent = live.get(base.link.parentId);
         if (!moved && row.pitch === last.pitch && parent && parent.clipId === row.clipId &&
+            parent.pitch === old.get(parent.id)?.pitch &&
             Math.round(parent.startBeats * LUNA_TICKS_PER_BEAT) === old.get(parent.id)?.tick)
           note.link = base.link;
         else return { ...note, manualTiming: true, manualVelocity: true, userMuted: row.muted };
       } else if (!moved) note.baseStartBeats = base.baseStartBeats;
-      if (!velocityChanged) note.baseVelocity = base.baseVelocity;
       if (moved || base.manualTiming) note.manualTiming = true;
       if (velocityChanged || base.manualVelocity) note.manualVelocity = true;
       // Start with the individual flag from before the row control was applied.
@@ -159,6 +168,11 @@ export class TrackEngine {
       const userMuted = row.muted && (individual?.get(note.id) ?? base.userMuted);
       return { ...note, userMuted };
     });
+    const parents = ornamentParents(next);
+    for (const n of next) {
+      const ornament = bases.get(n.id)?.ornament;
+      if (ornament && parents.has(n.id)) n.ornament = ornament;
+    }
     this.doc = {
       version: 1, trackId, map: structuredClone(map), sourceMapId: map.id,
       targetMapId: null, transforms: [], decisions: [],
@@ -228,7 +242,7 @@ export class TrackEngine {
     if (!map) throw new Error('Unknown source map');
     const ids = new Map(map.entries.map(entry => [entry.midi, entry.articulationId]));
     const current = this.getRenderedNotes();
-    // Store only each note's own mute; a linked choke inherits its parent's mute when rendered.
+    // Store only each note's own mute; a linked note inherits its parent's mute when rendered.
     const independent = this.doc.notes.some(n => n.link)
       ? render({ ...this.doc, transforms: [], notes: this.doc.notes.map(({ link, ...n }) => n) })
       : current;
@@ -245,6 +259,10 @@ export class TrackEngine {
   private async edit(label: string, patch: Partial<Document>, displayOnly = false, draft?: ClipDraft) {
     if (this.busy) throw new Error('Edit in progress');
     const next = { ...this.doc, ...structuredClone(patch) };
+    if (patch.notes?.some(n => n.ornament)) {
+      const parents = ornamentParents(next.notes);
+      for (const n of next.notes) if (n.ornament && !parents.has(n.id)) delete n.ornament;
+    }
     // A display-only edit must never reconcile or rewrite MIDI.
     let rendered = displayOnly ? null : render(next);
     if (rendered?.some(n => !n.durationBeats)) {
@@ -293,6 +311,24 @@ export class TrackEngine {
 
   async applyExpression(label: string, edit: ExpressionEdit, bounds: Bounds, shift?: Shift) {
     if (this.pending) throw new Error('Finish the map switch first');
+    if (edit.kind === 'ornament') {
+      const plan = prepareOrnament(this.getRenderedNotes(), this.doc.map, edit.noteIds, bounds);
+      const result = plan(edit.options, shift);
+      const { added, removed, parents, velocityShapes } = result;
+      if (!added.length && !removed.size && !parents.size && !velocityShapes.size) return result;
+      const notes = this.doc.notes.filter(n => !removed.has(n.id)).map(n => {
+        if (!parents.has(n.id) && !velocityShapes.has(n.id)) return n;
+        const next = { ...n };
+        if (parents.has(n.id)) next.ornament = parents.get(n.id) ?? undefined;
+        if (velocityShapes.has(n.id)) next.velocityShape = velocityShapes.get(n.id) ?? undefined;
+        return next;
+      });
+      const fresh = added.map(n => ({ ...n, id: crypto.randomUUID() }));
+      this.preserveRows(fresh);
+      await this.edit(label, { notes: [...notes, ...fresh],
+        ...(fresh.length || removed.size ? { transforms: editTransforms(this.doc, removed) } : {}) });
+      return result;
+    }
     if (edit.kind === 'choke') {
       const plan = prepareChoke(this.getRenderedNotes(), this.doc.map, edit.noteIds, bounds);
       const result = plan(edit.options, shift);
@@ -359,8 +395,12 @@ export class TrackEngine {
           if (!link) return;
           const parent = copies.get(link.parentId), child = added[i];
           if (!parent) return;
-          if (parent.clipId !== child.clipId || parent.baseStartBeats >= child.baseStartBeats)
-            throw new Error('Paste the choke after its parent in the same clip');
+          const grace = link.kind === 'ornament';
+          if (parent.clipId !== child.clipId || (grace ? child.baseStartBeats >= parent.baseStartBeats
+            : child.baseStartBeats <= parent.baseStartBeats))
+            throw new Error(grace ? 'Paste grace notes before their parent in the same clip'
+              : 'Paste the choke after its parent in the same clip');
+          if (grace) parent.ornament = { kind: parent.ornament ? 'drag' : 'flam' };
           child.link = { ...link, parentId: parent.id, offsetBeats: child.baseStartBeats - parent.baseStartBeats };
         });
         this.preserveRows(added);
@@ -381,11 +421,20 @@ export class TrackEngine {
     const byId = new Map(rendered.map(n => [n.id, n]));
     for (const child of rendered) {
       if (!child.link || !ids.has(child.link.parentId)) continue;
-      if (!editable(child, bounds)) throw new Error('Cannot edit a hidden or incomplete choke');
+      if (!editable(child, bounds)) throw new Error('Cannot edit a hidden or incomplete linked note');
       ids.add(child.id);
       const parent = byId.get(child.link.parentId)!;
       const pitch = pitches.get(parent.id);
       if (pitch != null) pitches.set(child.id, linkedPitch(this.doc.map, child, parent.pitch, pitch));
+    }
+    if (edit.kind === 'move' || edit.kind === 'nudge') {
+      const delta = Math.round(edit.deltaBeats * LUNA_TICKS_PER_BEAT);
+      for (const n of rendered) {
+        if (!n.link || !ids.has(n.link.parentId)) continue;
+        const tick = n.tick + delta;
+        if (tick < 0 || tick >= Math.round(bounds.get(n.clipId)!.lengthBeats * LUNA_TICKS_PER_BEAT))
+          throw new Error('Move would push a linked note outside the clip');
+      }
     }
     if (ids.size && 'pitches' in edit) {
       const delta = edit.kind === 'move' ? moveDelta(rendered, ids, edit.deltaBeats) : 0;
@@ -398,9 +447,6 @@ export class TrackEngine {
         if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127) throw new Error('Invalid articulation pitch');
         const start = rendered[i].startBeats + delta;
         const tick = Math.round(start * LUNA_TICKS_PER_BEAT);
-        if (n.link && ids.has(n.link.parentId) &&
-            tick >= Math.round(bounds.get(n.clipId)!.lengthBeats * LUNA_TICKS_PER_BEAT))
-          throw new Error('Move would push the linked choke past the clip end');
         const key = position(n.clipId, pitch, tick);
         if (occupied.has(key)) throw new Error('Articulation change would overlap another hit');
         occupied.add(key);
@@ -426,11 +472,6 @@ export class TrackEngine {
       });
     } else if (ids.size && edit.kind === 'nudge') {
       const starts = planNudge(rendered, ids, edit.deltaBeats, bounds);
-      const requestedDelta = Math.round(edit.deltaBeats * LUNA_TICKS_PER_BEAT);
-      if (Number.isSafeInteger(requestedDelta) && requestedDelta > 0 && rendered.some(n =>
-        n.link && ids.has(n.id) && ids.has(n.link.parentId) &&
-        n.tick + requestedDelta >= Math.round(bounds.get(n.clipId)!.lengthBeats * LUNA_TICKS_PER_BEAT)))
-        throw new Error('Move would push the linked choke past the clip end');
       if (!starts.size) return { skipped, clamped: true };
       await this.edit(label, { notes: this.doc.notes.map(n => starts.has(n.id)
         ? { ...n, baseStartBeats: starts.get(n.id)!, manualTiming: true,
@@ -458,7 +499,7 @@ export class TrackEngine {
       return [id, velocity];
     }));
     await this.edit('Change velocities', { notes: this.doc.notes.map(n =>
-      values.has(n.id) ? { ...n, baseVelocity: values.get(n.id)!, manualVelocity: true } : n) });
+      values.has(n.id) ? { ...n, baseVelocity: values.get(n.id)!, manualVelocity: true, velocityShape: undefined } : n) });
   }
 
   private transformPatch(entry: Document['transforms'][number]) {

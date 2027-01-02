@@ -691,6 +691,9 @@ header button:disabled { opacity: 0.5; cursor: default; }
 
 .length-menu { margin: 0; width: 288px; color: inherit; padding: 8px; }
 .length-menu::backdrop { background: transparent; }
+.ornament-tabs { display: flex; margin: 4px 0; }
+.ornament-tabs button { text-align: center; flex: 1; }
+.ornament-tabs [aria-pressed=true] { background: var(--luna-list-color-selected-row); }
 .length-menu label { justify-content: space-between; margin: 4px 0; }
 .length-menu :is(select, input[type=number]) { width: 58%; }
 .length-menu :disabled { opacity: 0.5; }
