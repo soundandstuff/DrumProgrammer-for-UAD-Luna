@@ -290,7 +290,10 @@ Preview the result on the grid. Press Enter to apply or Escape to cancel.
 
 Grace notes follow the parent’s timing, articulation and mute. Reapplying
 a flam or drag replaces its grace notes. A collision or clip boundary
-skips the entire ornament for that hit. **Remove Ornaments** removes the
+skips the entire ornament for that hit. A collision also includes a hit
+of the same pitch that sustains into a grace note. Moving, nudging or
+transforming hits stops without writing anything if it would make a hit
+overlap another hit of the same pitch. **Remove Ornaments** removes the
 selected grace notes or those of selected parents, keeping chokes and
 ghost velocities intact.
 

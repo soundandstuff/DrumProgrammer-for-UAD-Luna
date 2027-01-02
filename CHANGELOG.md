@@ -4,6 +4,16 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- MIDI export ends each note at its rounded absolute end and no later
+  than the next note of the same pitch, so exported drag strokes no longer
+  overlap by one tick.
+- Moves, nudges, Quantize, Humanize and other edits stop without writing
+  anything if they would make a hit overlap another hit of the same pitch.
+  Flams and drags whose grace notes would overlap a sustaining hit of the
+  same pitch are skipped and reported as collisions.
+
 ### Added
 
 - **Ornaments** previews and applies flams, two- or three-stroke drags
