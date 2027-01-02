@@ -276,6 +276,24 @@ LUNA, the choke note keeps its own mute state in LUNA, but Drum Programmer
 draws it as muted while the parent is muted. See
 [SDK limitations](docs/sdk-limitations.md#linked-choke-mute).
 
+## Ornaments
+
+Right-click selected hits and choose **Expression ▾ → Ornaments…**.
+Preview the result on the grid. Press Enter to apply or Escape to cancel.
+
+- **Flam** adds one grace note, initially 25 ms early at 60% of the hit’s velocity.
+- **Drag** adds two or three grace notes. The default is two strokes spaced
+  35 ms apart, rising from 40% to 60% of the hit’s velocity.
+- **Ghost** sets a fixed velocity (default 40) after Humanize. **Reset
+  Velocity Shape** restores the underlying velocity. Editing velocity by
+  hand also clears the shape.
+
+Grace notes follow the parent’s timing, articulation and mute. Reapplying
+a flam or drag replaces its grace notes. A collision or clip boundary
+skips the entire ornament for that hit. **Remove Ornaments** removes the
+selected grace notes or those of selected parents, keeping chokes and
+ghost velocities intact.
+
 ## Hit clipboard and articulation
 
 - **Cmd/Ctrl+C** copies the selected hits with their audible timing and velocity.

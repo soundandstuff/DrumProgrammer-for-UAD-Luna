@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Ornaments** previews and applies flams, two- or three-stroke drags
+  and ghost notes. Remove grace notes and reset ghost velocities separately.
 - **Cymbal Choke** stops selected hits with a linked choke articulation
   or a shorter note. Preview the timing and method for each row, or
   remove a choke to restore the original hit. Automatic mode recognizes

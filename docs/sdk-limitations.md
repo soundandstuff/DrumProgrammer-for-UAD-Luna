@@ -26,6 +26,18 @@ Redo. Drum Programmer therefore checks the saved row controls against the
 current note mutes without writing MIDI or session storage. Only edits in
 Drum Programmer apply the row mix to new hits.
 
+## Ornaments
+
+The SDK has no separate ornament event. Drum Programmer stores flams and
+drags as MIDI notes linked to the parent hit in the track document. Apply
+converts millisecond offsets to beats using the session tempo map. Later
+tempo changes keep those beat offsets, so the spacing in milliseconds can
+change. Reapply the ornament to recalculate it at the new tempo.
+
+Without a tempo map, Ghost and the removal controls remain available.
+As with linked chokes, muting the parent directly in LUNA affects the
+grid and export but leaves the grace notes’ host mute flags unchanged.
+
 ## Linked choke mute
 
 **Affects:** the mute state of a linked choke note when the parent hit is
