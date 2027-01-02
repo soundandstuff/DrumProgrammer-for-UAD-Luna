@@ -1061,6 +1061,19 @@ export class LunaAdapter {
       if (!(remove.length || add.length || velocities.length || mute.length || unmute.length)) return [];
       return [{ clip, remove, add, velocities, mute, unmute }];
     });
+    for (const note of doc.notes) {
+      if (!note.link || !notes) continue;
+      const n = target.get(note.id);
+      if (!n || !n.durationBeats) continue;
+      const clip = this.clips.find(c => c.id === n.clipId);
+      if (!clip) continue;
+      const length = (clip.stop.value ?? clip.start.value ?? 0) - (clip.start.value ?? 0);
+      if (n.tick < length) continue;
+      const previous = before.find(r => this.ids[r.key] === n.id);
+      // A clip trimmed in LUNA may already hide a choke. Leave it in place during unrelated edits.
+      if (!previous || previous.clipId !== n.clipId || previous.tick !== n.tick)
+        throw new Error('Edit would push the linked choke past the clip end. Use a shorter choke or extend the clip.');
+    }
     const checkEdits = (lanes: Luna.Playlist[]) => {
       for (const { clip, remove, unmute } of edits) {
         checkCoverage(lanes, clip, remove, 'delete');

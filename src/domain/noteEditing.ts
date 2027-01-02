@@ -1,5 +1,5 @@
 import { LUNA_TICKS_PER_BEAT as beat, prepareTransform, type RenderedNote } from './transform';
-import type { TrackDocument } from './types';
+import type { CanonicalNote, TrackDocument } from './types';
 
 export type ClipBounds = {
   id: string;
@@ -26,6 +26,7 @@ export function draftBounds(draft: ClipDraft): Bounds {
 }
 
 export type PasteHit = {
+  sourceId?: string; link?: CanonicalNote['link'];
   absoluteTick: number; pitch: number; articulationId: string | null; velocity: number;
   durationBeats: number; channel: number; userMuted: boolean; exactPitch?: number;
 };
@@ -101,6 +102,7 @@ export function planInsert(edit: Extract<NoteEdit, { kind: 'insert' | 'paste' }>
   const existing = new Set<string>();
   const added = new Set<string>();
   const fresh = [];
+  const sources: PasteHit[] = [];
   const targets = edit.draft ? new Map([...(edit.kind === 'paste' ? bounds : []), ...draftBounds(edit.draft)]) : bounds;
   for (const hit of hits) {
     const { pitch, velocity, durationBeats, absoluteTick } = hit;
@@ -121,11 +123,12 @@ export function planInsert(edit: Extract<NoteEdit, { kind: 'insert' | 'paste' }>
     added.add(key);
     const requested = Math.max(1, ticks(durationBeats));
     const length = edit.kind === 'paste' ? requested : Math.min(ticks(clip.lengthBeats) - tick, requested);
+    sources.push(hit);
     fresh.push({ clipId: clip.id, baseStartBeats: tick / beat, durationBeats: length / beat,
       originalMidi: pitch, channel: hit.channel, baseVelocity: velocity, userMuted: hit.userMuted,
       articulationId: hit.articulationId, ...(hit.exactPitch != null && { exactPitch: pitch }) });
   }
-  return { existing, fresh };
+  return { existing, fresh, sources };
 }
 
 export function planNudge(notes: Hit[], ids: Set<string>, deltaBeats: number, bounds: Bounds) {

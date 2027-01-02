@@ -694,7 +694,11 @@ header button:disabled { opacity: 0.5; cursor: default; }
 .length-menu label { justify-content: space-between; margin: 4px 0; }
 .length-menu :is(select, input[type=number]) { width: 58%; }
 .length-menu :disabled { opacity: 0.5; }
-.length-menu output { color: var(--luna-list-color-current); }
+.length-menu output {
+  color: var(--luna-list-color-current);
+  display: block; white-space: pre-line; max-height: 30vh; overflow: auto;
+}
+.length-menu .actions button { width: auto; flex: 1 0 auto; }
 .length-menu .actions button:last-child { background: var(--luna-list-color-selected-row); }
 canvas.length-handle {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath fill='white' stroke='black' d='M0 8l5-5v3h6V3l5 5-5 5v-3H5v3z'/%3E%3C/svg%3E") 8 8, ew-resize;

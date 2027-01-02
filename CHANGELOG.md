@@ -6,6 +6,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Cymbal Choke** stops selected hits with a linked choke articulation
+  or a shorter note. Preview the timing and method for each row, or
+  remove a choke to restore the original hit. Automatic mode recognizes
+  Cymbal Bell and its Bell 1 Choke. Switching to Note Length removes the
+  linked choke even on short hits. Cutting a parent includes its choke.
+  Row mute and solo in Drum Programmer also mute and unmute the linked note.
 - **Note Length** shows note-off bars by track or row. Drag selected ends,
   set or scale durations, join hits with legato, or save a row default.
 - **Grouped drum rows** lets you collapse instruments into summary lanes,
@@ -17,6 +23,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- MIDI export omits a linked choke when its parent is individually muted
+  or muted by remapping.
+- Nudges, Quantize, Humanize and other edits stop without writing anything if they
+  would move a linked choke to or past the end of its clip.
 - Left/Right keys with or without Shift work again for nudging hits and
   expanding or collapsing groups after a clip move in LUNA.
   The release fallback only acts on the focused drum grid and group triangles,

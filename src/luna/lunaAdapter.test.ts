@@ -1269,7 +1269,7 @@ it('cuts only after saving audible hits and pastes at the playhead without distu
   const hidden = before.find(n => n.tick < 0)!;
   const selected = new Set([kick.id, snare.id, hidden.id]);
   const cut = () => engine.applyNoteEdit('Cut', {
-    kind: 'delete', noteIds: captureHits(adapter, selected, true).noteIds,
+    kind: 'delete', noteIds: captureHits(adapter, selected, 'Cut').noteIds,
   }, adapter.clipBounds);
   setItem.mockImplementationOnce(() => { throw new Error('Storage full'); });
   expect(cut).toThrow('Storage full');
@@ -1513,4 +1513,207 @@ it('round-trips a muted channel 10 length edit through history and reload withou
   expect(reopened.engine.document.notes.find(n => n.userMuted)?.lengthEdit).toEqual({ originalBeats: 1000 / beat });
   expect(midi.notes.items).toContainEqual(expect.objectContaining(edited));
   expect(midi.notes.items).toContainEqual(hidden);
+});
+
+it('moves a generated choke with its parent, undoes removal and remaps both hits', async () => {
+  const { adapter, engine, mock, midi, session } = await setup([49]);
+  await engine.setInitialSourceMap('ml-drums');
+  const noteIds = [engine.document.notes[0].id], beat = Luna.TICKS_PER_BEAT;
+  await engine.applyExpression('Choke', { kind: 'choke', noteIds,
+    options: { method: 'auto', unit: 'ms', value: 250 } }, adapter.clipBounds, adapter.lengthShift);
+  expect(midi.notes.items).toContainEqual(expect.objectContaining({
+    pitch: 61, startTick: 0.8 * beat, stopTick: 0.86 * beat, channel: 9, velocity: 100,
+  }));
+  await engine.moveNotes(noteIds, 0.25, adapter.clipBounds);
+  expect(midi.notes.items.find(n => n.pitch === 61)?.startTick).toBe(1.05 * beat);
+  const store = session.storage.context('drum-programmer');
+  const data = mock.value(midi.path, 'row_data'), state = store.value('kit', 'state').value;
+  await engine.applyExpression('Remove Choke', { kind: 'choke', noteIds, options: null }, adapter.clipBounds);
+  expect(midi.notes.items.map(n => n.pitch)).toEqual([49]);
+  mock.setValue(midi.path, 'row_data', data);
+  await store.set('kit', 'state', state);
+  mock.setValue(session.path, 'undo_uid', 'undo');
+  await vi.waitFor(() => expect(engine.document.notes.find(n => n.link)?.link?.parentId).toBe(noteIds[0]));
+  await engine.requestMapSwitch(getBuiltInMap('ggd-mm2')!);
+  expect(midi.notes.items.map(n => n.pitch).sort()).toEqual([58, 59]);
+});
+
+async function chokePair(ctx: Awaited<ReturnType<typeof setup>>) {
+  const { adapter, engine } = ctx;
+  await engine.setInitialSourceMap('ml-drums');
+  await engine.applyExpression('Choke', { kind: 'choke', noteIds: [engine.document.notes[0].id],
+    options: { method: 'auto', unit: 'grid', value: 0.25 } }, adapter.clipBounds);
+  expect(ctx.midi.notes.items.map(n => n.pitch)).toEqual([49, 61]);
+}
+
+it('nudges a parent with its linked choke and refuses a nudge past the clip end without writing', async () => {
+  const ctx = await setup([49]);
+  const { adapter, engine, midi, mock, session } = ctx;
+  await chokePair(ctx);
+  const beat = Luna.TICKS_PER_BEAT;
+  const [parent, child] = engine.getRenderedNotes();
+  const nudge = (deltaBeats: number) => engine.applyNoteEdit('Nudge hits',
+    { kind: 'nudge', noteIds: [parent.id], deltaBeats }, adapter.clipBounds);
+  mock.transactions.length = 0;
+  await nudge(0.25);
+  expect(mock.transactions).toEqual(['begin', 'commit']);
+  expect(midi.notes.items.map(n => [n.pitch, n.startTick])).toEqual([
+    [parent.pitch, parent.tick + 0.25 * beat],
+    [child.pitch, child.tick + 0.25 * beat],
+  ]);
+  expect(engine.getRenderedNotes()[1].link).toEqual(child.link);
+
+  const before = structuredClone(midi.notes.items), doc = structuredClone(engine.document);
+  const store = session.storage.context('drum-programmer');
+  const saved = store.value('kit', 'state').value;
+  const length = adapter.clipBounds.get(ctx.clip.id)!.lengthBeats;
+  const childStart = midi.notes.items[1].startTick / beat;
+  mock.transactions.length = 0;
+  await expect(nudge(length - childStart)).rejects.toThrow(/clip end/);
+  expect(mock.transactions).toEqual([]);
+  expect(midi.notes.items).toEqual(before);
+  expect(engine.document).toEqual(doc);
+  expect(store.value('kit', 'state').value).toEqual(saved);
+});
+
+it('writes linked choke mutes on row mute, and shows external parent mutes read-only', async () => {
+  const ctx = await setup([49]);
+  const { engine, midi, mock } = ctx;
+  await chokePair(ctx);
+  const states = () => midi.notes.items.map(n => n.muted);
+  await engine.toggleRowMute(49);
+  expect(states()).toEqual([true, true]);
+  await engine.toggleRowMute(49);
+  expect(states()).toEqual([false, false]);
+  await engine.toggleRowMute(61);
+  expect(states()).toEqual([false, true]);
+  await engine.toggleRowMute(61);
+  expect(states()).toEqual([false, false]);
+  await engine.clearRowMix();
+  expect(states()).toEqual([false, false]);
+
+  // Muting the parent directly in LUNA leaves the choke note as it is in LUNA.
+  mock.transactions.length = 0;
+  for (const muted of [true, false]) {
+    await midi.setMuted([midi.notes.items[0]], muted);
+    await flushSync(ctx);
+    expect(states()).toEqual([muted, false]);
+    expect(engine.getRenderedNotes().map(n => n.muted)).toEqual([muted, muted]);
+  }
+  expect(mock.transactions).toEqual([]);
+});
+
+type Rows = { row_ids: number[]; enabled: boolean[] };
+it.each(['late MIDI', 'multiple chunks'])(
+  'keeps row mute undo and redo with a linked choke read-only with %s', async scenario => {
+    const ctx = await setup([49]);
+    const { mock, session, midi, engine } = ctx;
+    const path = session.storage.context('drum-programmer').path + '/kit';
+    const data = (): Rows => structuredClone(mock.value(midi.path, 'row_data')) as Rows;
+    await chokePair(ctx);
+    const before = mock.value(path, 'state'), unmuted = data();
+    await engine.toggleRowMute(49);
+    expect(midi.notes.items.map(n => n.muted)).toEqual([true, true]);
+    const after = mock.value(path, 'state'), muted = data();
+    mock.transactions.length = 0;
+
+    // MockEngine doesn't replay transactions. Storage can still describe the muted row.
+    async function history(undo: boolean, state: unknown) {
+      mock.setValue(session.path, 'can_redo', undo);
+      mock.setValue(session.path, 'undo_uid', undo ? 'before-mute' : 'after-mute');
+      mock.setValue(path, 'state', state);
+      await flushSync(ctx);
+    }
+    async function restore(rows: Rows, flags: boolean[]) {
+      mock.setValue(midi.path, 'row_data', rows);
+      await flushSync(ctx);
+      expect(mock.transactions).toEqual([]);
+      expect(midi.notes.items.map(n => n.muted)).toEqual(flags);
+      expect(engine.getRenderedNotes().map(n => n.muted)).toEqual(flags);
+      expect(engine.rowMix.muted).toEqual(flags[0] ? [49] : []);
+      expect(engine.document.notes.some(n => n.link)).toBe(true);
+    }
+    // One chunk restores the mute flag of a single note, matched by row id.
+    const chunk = (rows: Rows, source: Rows, ids: number[]) => {
+      const out = structuredClone(rows);
+      out.row_ids.forEach((id, i) => {
+        if (ids.includes(id)) out.enabled[i] = source.enabled[source.row_ids.indexOf(id)];
+      });
+      return out;
+    };
+
+    await history(true, after);
+    if (scenario === 'multiple chunks') await restore(chunk(muted, unmuted, [1, 2]), [false, true]);
+    await restore(unmuted, [false, false]);
+    await history(false, after);
+    if (scenario === 'multiple chunks') await restore(chunk(unmuted, muted, [3, 4]), [false, true]);
+    await restore(muted, [true, true]);
+    expect(before).not.toEqual(after);
+  });
+
+it('omits the linked choke from MIDI export while its parent is individually muted', async () => {
+  const ctx = await setup([49]);
+  const { engine, midi } = ctx;
+  await chokePair(ctx);
+  const exported = () => buildMidiFile({ notes: engine.getRenderedNotes(), trackName: 'Drums',
+    sourceMap: getBuiltInMap('ml-drums')! }).exportedCount;
+  await engine.toggleRowMute(49);
+  expect(exported()).toBe(2);
+  await engine.clearRowMix();
+  await midi.setMuted([midi.notes.items[0]], true);
+  await flushSync(ctx);
+  expect(exported()).toBe(0);
+  await midi.setMuted([midi.notes.items[0]], false);
+  await flushSync(ctx);
+  expect(exported()).toBe(2);
+});
+
+it.each(['Quantize', 'Humanize'])('refuses %s when it moves a linked choke past the clip end', async kind => {
+  const ctx = await setup([49]);
+  const { adapter, engine, midi, mock, session } = ctx;
+  await engine.setInitialSourceMap('ml-drums');
+  const parent = engine.document.notes[0].id;
+  const length = adapter.clipBounds.get(ctx.clip.id)!.lengthBeats;
+  // Place the parent so that Quantize to a whole beat moves it later.
+  await engine.moveNotes([parent], 0.3, adapter.clipBounds);
+  const offset = length - 0.6 - 0.25;
+  await engine.applyExpression('Choke', { kind: 'choke', noteIds: [parent],
+    options: { method: 'auto', unit: 'grid', value: offset } }, adapter.clipBounds);
+  const before = structuredClone(midi.notes.items), doc = engine.document;
+  const store = session.storage.context('drum-programmer');
+  const saved = store.value('kit', 'state').value;
+  mock.transactions.length = 0;
+  for (const seed of kind === 'Quantize' ? [0] : [1, 2, 3, 4, 5, 6, 7, 8]) {
+    const humanize = { seed, maxOffsetBeats: 0.5, maxVelocityChange: 0 };
+    if (kind === 'Humanize') {
+      const preview = engine.previewHumanize(humanize);
+      if (preview[0].startBeats <= 0.9) continue;
+    }
+    const edit = kind === 'Quantize' ? engine.setQuantize({ gridBeats: 1, strength: 1, swing: 0 })
+      : engine.setHumanize(humanize);
+    await expect(edit).rejects.toThrow(/clip end/);
+    break;
+  }
+  expect(mock.transactions).toEqual([]);
+  expect(midi.notes.items).toEqual(before);
+  expect(engine.document).toEqual(doc);
+  expect(store.value('kit', 'state').value).toEqual(saved);
+  await engine.setQuantize({ gridBeats: 0.5, strength: 1, swing: 0 });
+  expect(midi.notes.items.map(n => n.startTick / Luna.TICKS_PER_BEAT)).toEqual([0.5, length - 0.35]);
+});
+
+it('cuts the linked choke with its parent and pastes a new pair', async () => {
+  const { adapter, engine } = await setup([49]);
+  await engine.setInitialSourceMap('ml-drums');
+  const noteIds = [engine.document.notes[0].id];
+  await engine.applyExpression('Choke', { kind: 'choke', noteIds,
+    options: { method: 'auto', unit: 'grid', value: 0.25 } }, adapter.clipBounds);
+  let saved = '';
+  vi.stubGlobal('localStorage', { setItem: (_: string, value: string) => { saved = value; }, getItem: () => saved });
+  const cut = captureHits(adapter, new Set(noteIds), 'Cut');
+  await engine.applyNoteEdit('Cut', { kind: 'delete', noteIds: cut.noteIds }, adapter.clipBounds);
+  const paste = preparePaste(adapter, 'Paste', readClipboard(), 0, 0.25, { target: 0 });
+  await engine.applyNoteEdit('Paste', paste.resolve([]), adapter.clipBounds);
+  const [parent, child] = engine.getRenderedNotes();
+  expect(child).toMatchObject({ pitch: 61, link: { parentId: parent.id } });
 });

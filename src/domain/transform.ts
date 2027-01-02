@@ -101,7 +101,7 @@ export function prepareTransform(
   if (stored === undefined && humanize && humanize.maxVelocityChange < 0) {
     let sum = 0, count = 0;
     for (const note of notes) {
-      if (!matches(note)) continue;
+      if (note.link || !matches(note)) continue;
       sum += note.baseVelocity;
       count++;
     }
@@ -185,7 +185,8 @@ export function applyScopedTransforms(
   checkResolution(ticksPerBeat);
   const entries = transforms.map(entry => prepareTransform(entry, notes));
 
-  return notes.map(note => {
+  const rendered = notes.map(note => {
+    if (note.link) return renderNote(note, null, null, ticksPerBeat);
     let quantize: QuantizeConfig | null = null;
     let humanize: PreparedHumanize | null = null;
     for (const entry of entries) {
@@ -195,6 +196,17 @@ export function applyScopedTransforms(
     }
     return renderNote(note, quantize, humanize, ticksPerBeat);
   });
+  if (notes.some(n => n.link)) {
+    const byId = new Map(rendered.map(n => [n.id, n]));
+    for (const child of rendered) {
+      if (!child.link) continue;
+      const parent = byId.get(child.link.parentId);
+      if (!parent) continue;
+      child.tick = parent.tick + toTick(child.link.offsetBeats, ticksPerBeat);
+      child.startBeats = child.tick / ticksPerBeat;
+    }
+  }
+  return rendered;
 }
 
 export function applyTransforms(

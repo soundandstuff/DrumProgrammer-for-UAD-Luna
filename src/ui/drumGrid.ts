@@ -1,3 +1,4 @@
+import { chokeMenu } from './choke';
 import { lengthMenu, showsLength } from './noteLength';
 import { prepareLength, type ExpressionEdit } from '../domain/noteLength';
 import { MAX_MIDI_IMPORT_BYTES, parseMidiFile } from '../domain/midiImport';
@@ -1030,7 +1031,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
           return;
         }
         const save = action === 'Copy' || action === 'Cut';
-        const capture = captureHits(adapter, selected, save);
+        const capture = captureHits(adapter, selected, save && action);
         if (save) {
           if (action === 'Cut') editHits('Cut hits', { kind: 'delete', noteIds: capture.noteIds });
           else report('Copied hits: ' + capture.hits.length, true);
@@ -1078,17 +1079,20 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     const anchorBeat = anchor?.beat ?? Math.max(0, beat(origin.x));
     const clipboard = readClipboard().length ? { adapter, anchorBeat, snap: getSnap() } : undefined;
     context = showHitMenu(event, engine.activeMap, !!selected.size, clipboard,
-      command, pitch => changeRows(0, pitch), options.signal, () => {
-        context = lengthMenu(event, options.signal, adapter, [...selected], step(), changes => {
-          lengthPreview = changes;
-          redraw();
-        }, applyLength);
-      });
+      command, pitch => changeRows(0, pitch), options.signal,
+      () => expressionMenu(lengthMenu), () => expressionMenu(chokeMenu));
+    function expressionMenu(show: typeof lengthMenu) {
+      context = show(event, options.signal, adapter, [...selected], step(), changes => {
+        lengthPreview = changes;
+        redraw();
+      }, applyExpression);
+    }
   }
 
-  function applyLength(edit: ExpressionEdit) {
+  function applyExpression(edit: ExpressionEdit) {
     void commitQueued(async () => {
-      const result = await engine.applyExpression('Note Length', edit, adapter.clipBounds, adapter.lengthShift);
+      const result = await engine.applyExpression(edit.kind === 'length' ? 'Note Length' : 'Cymbal Choke',
+        edit, adapter.clipBounds, adapter.lengthShift);
       if (result.message) report(result.message);
     });
   }
@@ -1617,7 +1621,11 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
   function dropHits(drag: HitDrag, delta: number) {
     const { anchor, group, offset, copy } = drag;
     if (!copy && !offset) {
-      lock.commit(() => adapter.engine.moveNotes([...selected], delta));
+      lock.commit(async () => {
+        const result = await adapter.engine.moveNotes([...selected], delta, adapter.clipBounds);
+        if (result && 'clamped' in result && result.clamped)
+          report('Cannot nudge past the clip boundary.', true);
+      });
       return;
     }
     if (!copy && !delta) return changeRows(offset, undefined, anchor);
@@ -1647,7 +1655,7 @@ export function mountGrid(adapter: LunaAdapter, status: HTMLElement, store: MapS
     if (gesture.length) {
       const { edit } = gesture.length;
       finishGridGesture();
-      if (edit) applyLength(edit);
+      if (edit) applyExpression(edit);
       return;
     }
     const { delta, drag, paint } = gesture;

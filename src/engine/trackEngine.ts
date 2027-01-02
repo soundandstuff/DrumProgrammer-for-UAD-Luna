@@ -1,3 +1,4 @@
+import { linkedPitch, prepareChoke } from '../domain/choke';
 import { planLength, type ExpressionEdit, type Shift } from '../domain/noteLength';
 import { mappedRows } from '../domain/rowLayout';
 import {
@@ -63,12 +64,24 @@ export function render(doc: Document) {
   const remapMuted = new Set(plan?.mutedNoteIds);
   const rowMuted = new Set(doc.rowMix?.muted), rowSolo = new Set(doc.rowMix?.solo);
   const hasSolo = rowSolo.size > 0;
-  return notes.map((note, i) => {
+  const rendered = notes.map((note, i) => {
     const pitch = note.pinnedPitch ?? note.exactPitch ?? pitches.get(note.id) ?? note.originalMidi;
     const ownMuted = doc.notes[i].userMuted || (note.exactPitch == null && remapMuted.has(note.id));
     const mixMuted = rowMuted.has(pitch) || (hasSolo && !rowSolo.has(pitch));
     return { ...note, pitch, ownMuted, muted: ownMuted || mixMuted };
   });
+  if (notes.some(n => n.link)) {
+    const byId = new Map(rendered.map(n => [n.id, n]));
+    for (const child of rendered) {
+      if (!child.link) continue;
+      const parent = byId.get(child.link.parentId);
+      if (parent) {
+        child.muted = child.ownMuted || parent.muted || rowMuted.has(child.pitch);
+        child.ownMuted = child.ownMuted || parent.ownMuted;
+      }
+    }
+  }
+  return rendered;
 }
 
 export class TrackEngine {
@@ -110,6 +123,7 @@ export class TrackEngine {
     const old = new Map(previous ? render(previous).map(n => [n.id, n]) : []);
     const imported = canonicalizeNotes(notes, previous?.map ?? map);
     const bases = new Map(previous?.notes.map(n => [n.id, n]));
+    const live = new Map(notes.map(n => [n.id, n]));
     // Recheck the stored mix on every chunk, even if an earlier chunk hid it.
     const mixSource = storedMutes ?? previous;
     const rowMix = deriveRowMix(mixSource?.rowMix, notes);
@@ -129,7 +143,14 @@ export class TrackEngine {
       const velocityChanged = row.velocity !== last.velocity;
       if (base.lengthEdit && Math.round(row.durationBeats * LUNA_TICKS_PER_BEAT) ===
           Math.round(last.durationBeats * LUNA_TICKS_PER_BEAT)) note.lengthEdit = { ...base.lengthEdit };
-      if (!moved) note.baseStartBeats = base.baseStartBeats;
+      if (note.lengthEdit && base.chokedByLength) note.chokedByLength = true;
+      if (base.link) {
+        const parent = live.get(base.link.parentId);
+        if (!moved && row.pitch === last.pitch && parent && parent.clipId === row.clipId &&
+            Math.round(parent.startBeats * LUNA_TICKS_PER_BEAT) === old.get(parent.id)?.tick)
+          note.link = base.link;
+        else return { ...note, manualTiming: true, manualVelocity: true, userMuted: row.muted };
+      } else if (!moved) note.baseStartBeats = base.baseStartBeats;
       if (!velocityChanged) note.baseVelocity = base.baseVelocity;
       if (moved || base.manualTiming) note.manualTiming = true;
       if (velocityChanged || base.manualVelocity) note.manualVelocity = true;
@@ -207,8 +228,12 @@ export class TrackEngine {
     if (!map) throw new Error('Unknown source map');
     const ids = new Map(map.entries.map(entry => [entry.midi, entry.articulationId]));
     const current = this.getRenderedNotes();
+    // Store only each note's own mute; a linked choke inherits its parent's mute when rendered.
+    const independent = this.doc.notes.some(n => n.link)
+      ? render({ ...this.doc, transforms: [], notes: this.doc.notes.map(({ link, ...n }) => n) })
+      : current;
     const notes = this.doc.notes.map((note, i) => ({
-      ...note, originalMidi: current[i].pitch, userMuted: current[i].ownMuted,
+      ...note, originalMidi: current[i].pitch, userMuted: independent[i].ownMuted,
       articulationId: ids.get(current[i].pitch) ?? null,
     }));
     await this.edit('Set source map', {
@@ -268,6 +293,30 @@ export class TrackEngine {
 
   async applyExpression(label: string, edit: ExpressionEdit, bounds: Bounds, shift?: Shift) {
     if (this.pending) throw new Error('Finish the map switch first');
+    if (edit.kind === 'choke') {
+      const plan = prepareChoke(this.getRenderedNotes(), this.doc.map, edit.noteIds, bounds);
+      const result = plan(edit.options, shift);
+      const { changes, added, removed } = result;
+      if (!changes.size && !added.length && !removed.size) return result;
+      const notes = this.doc.notes.filter(n => !removed.has(n.id)).map(n => {
+        const durationBeats = changes.get(n.id);
+        if (durationBeats === undefined) return n;
+        const next = { ...n, durationBeats };
+        if (!result.restore.has(n.id)) {
+          next.lengthEdit ??= { originalBeats: n.durationBeats };
+          next.chokedByLength = true;
+        } else {
+          delete next.lengthEdit;
+          delete next.chokedByLength;
+        }
+        return next;
+      });
+      const fresh = added.map(n => ({ ...n, id: crypto.randomUUID() }));
+      this.preserveRows(fresh);
+      await this.edit(label, { notes: [...notes, ...fresh],
+        ...(fresh.length || removed.size ? { transforms: editTransforms(this.doc, removed) } : {}) });
+      return result;
+    }
     const result = planLength(this.getRenderedNotes(), edit, bounds, shift);
     const { changes, defaultLength } = result;
     const patch: Partial<Document> = {};
@@ -280,6 +329,7 @@ export class TrackEngine {
       const durationBeats = changes.get(note.id);
       if (durationBeats === undefined) return note;
       const next = { ...note, durationBeats };
+      delete next.chokedByLength;
       if (edit.length.kind === 'reset') delete next.lengthEdit;
       else next.lengthEdit ??= { originalBeats: note.durationBeats };
       return next;
@@ -297,13 +347,22 @@ export class TrackEngine {
         const durationBeats = this.doc.defaultLengths[this.rowKey(edit.pitch)];
         if (durationBeats) edit = { ...edit, durationBeats };
       }
-      const { fresh, existing } = planInsert(edit, rendered, bounds);
+      const { fresh, existing, sources } = planInsert(edit, rendered, bounds);
       if (edit.draft && !fresh.length) throw new Error('Draw a hit inside the draft');
-      const added = fresh.map(hit => ({
+      const added: Document['notes'] = fresh.map(hit => ({
         ...hit, id: crypto.randomUUID(), manualTiming: true, manualVelocity: true,
         articulationId: edit.kind === 'insert' ? this.row(edit.pitch) : hit.articulationId ?? null,
       }));
       if (added.length) {
+        const copies = new Map(sources.map((h, i) => [h.sourceId, added[i]]));
+        sources.forEach(({ link }, i) => {
+          if (!link) return;
+          const parent = copies.get(link.parentId), child = added[i];
+          if (!parent) return;
+          if (parent.clipId !== child.clipId || parent.baseStartBeats >= child.baseStartBeats)
+            throw new Error('Paste the choke after its parent in the same clip');
+          child.link = { ...link, parentId: parent.id, offsetBeats: child.baseStartBeats - parent.baseStartBeats };
+        });
         this.preserveRows(added);
         await this.edit(label, {
           notes: [...this.doc.notes, ...added], transforms: editTransforms(this.doc),
@@ -318,6 +377,16 @@ export class TrackEngine {
     const requested = new Set('pitches' in edit ? edit.pitches.keys() : edit.noteIds);
     const ids = new Set(rendered.filter(n => requested.has(n.id) && editable(n, bounds)).map(n => n.id));
     const skipped = requested.size - ids.size;
+    const pitches = new Map('pitches' in edit ? edit.pitches : []);
+    const byId = new Map(rendered.map(n => [n.id, n]));
+    for (const child of rendered) {
+      if (!child.link || !ids.has(child.link.parentId)) continue;
+      if (!editable(child, bounds)) throw new Error('Cannot edit a hidden or incomplete choke');
+      ids.add(child.id);
+      const parent = byId.get(child.link.parentId)!;
+      const pitch = pitches.get(parent.id);
+      if (pitch != null) pitches.set(child.id, linkedPitch(this.doc.map, child, parent.pitch, pitch));
+    }
     if (ids.size && 'pitches' in edit) {
       const delta = edit.kind === 'move' ? moveDelta(rendered, ids, edit.deltaBeats) : 0;
       const occupied = new Set(rendered.filter(n => !ids.has(n.id))
@@ -325,13 +394,22 @@ export class TrackEngine {
       const changed: Document['notes'] = [];
       const notes = this.doc.notes.map((n, i) => {
         if (!ids.has(n.id)) return n;
-        const pitch = edit.pitches.get(n.id)!;
+        const pitch = pitches.get(n.id)!;
         if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127) throw new Error('Invalid articulation pitch');
         const start = rendered[i].startBeats + delta;
-        const key = position(n.clipId, pitch, Math.round(start * LUNA_TICKS_PER_BEAT));
+        const tick = Math.round(start * LUNA_TICKS_PER_BEAT);
+        if (n.link && ids.has(n.link.parentId) &&
+            tick >= Math.round(bounds.get(n.clipId)!.lengthBeats * LUNA_TICKS_PER_BEAT))
+          throw new Error('Move would push the linked choke past the clip end');
+        const key = position(n.clipId, pitch, tick);
         if (occupied.has(key)) throw new Error('Articulation change would overlap another hit');
         occupied.add(key);
+        if (n.link && ids.has(n.link.parentId) && pitch === rendered[i].pitch) return n;
         const next = { ...n, originalMidi: pitch, articulationId: this.row(pitch) };
+        if (n.link && !ids.has(n.link.parentId)) {
+          delete next.link;
+          next.baseStartBeats = start;
+        }
         if (edit.kind === 'move') {
           next.baseStartBeats = start;
           next.manualTiming = true;
@@ -348,19 +426,29 @@ export class TrackEngine {
       });
     } else if (ids.size && edit.kind === 'nudge') {
       const starts = planNudge(rendered, ids, edit.deltaBeats, bounds);
+      const requestedDelta = Math.round(edit.deltaBeats * LUNA_TICKS_PER_BEAT);
+      if (Number.isSafeInteger(requestedDelta) && requestedDelta > 0 && rendered.some(n =>
+        n.link && ids.has(n.id) && ids.has(n.link.parentId) &&
+        n.tick + requestedDelta >= Math.round(bounds.get(n.clipId)!.lengthBeats * LUNA_TICKS_PER_BEAT)))
+        throw new Error('Move would push the linked choke past the clip end');
       if (!starts.size) return { skipped, clamped: true };
       await this.edit(label, { notes: this.doc.notes.map(n => starts.has(n.id)
-        ? { ...n, baseStartBeats: starts.get(n.id)!, manualTiming: true } : n) });
+        ? { ...n, baseStartBeats: starts.get(n.id)!, manualTiming: true,
+            ...(n.link && !ids.has(n.link.parentId) && { link: undefined }) } : n) });
     }
     return { skipped };
   }
 
-  moveNotes(noteIds: string[], deltaBeats: number) {
+  moveNotes(noteIds: string[], deltaBeats: number, bounds?: Bounds) {
+    if (this.pending) throw new Error('Finish the map switch first');
+    if (bounds && this.doc.notes.some(n => n.link))
+      return this.applyNoteEdit('Move notes', { kind: 'nudge', noteIds, deltaBeats }, bounds);
     const ids = new Set(noteIds);
     const rendered = this.getRenderedNotes();
     deltaBeats = moveDelta(rendered, ids, deltaBeats);
     return this.edit('Move notes', { notes: this.doc.notes.map((n, i) => ids.has(n.id)
-      ? { ...n, baseStartBeats: rendered[i].startBeats + deltaBeats, manualTiming: true } : n) });
+      ? { ...n, baseStartBeats: rendered[i].startBeats + deltaBeats, manualTiming: true,
+          ...(n.link && !ids.has(n.link.parentId) && { link: undefined }) } : n) });
   }
 
   async setVelocities(updates: { id: string; velocity: number }[]) {
@@ -382,7 +470,7 @@ export class TrackEngine {
     }
     const matches = scopeMatcher(entry.scope);
     const notes = this.doc.notes.map(note => {
-      if (!matches(note)) return note;
+      if (note.link || !matches(note)) return note;
       const next = { ...note };
       if (entry.quantize?.strength || entry.quantize?.swing || entry.humanize?.maxOffsetBeats) {
         delete next.manualTiming;

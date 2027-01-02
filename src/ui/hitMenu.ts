@@ -34,11 +34,12 @@ export function contextMenu(event: MouseEvent, signal: AbortSignal, title: strin
 
 export function showHitMenu(event: MouseEvent, map: DrumMap, selection: boolean, clipboard: PasteContext | undefined,
                             run: (action: HitAction, target?: number) => void,
-                            change: (pitch: number) => void, signal: AbortSignal, lengths: () => void) {
+                            change: (pitch: number) => void, signal: AbortSignal, lengths: () => void, choke: () => void) {
   const { menu, button, position, open } = contextMenu(event, signal, 'Hit actions');
   button('Expression ▾', !selection, () => {
     menu.replaceChildren();
     button('Note Length…', false, () => { menu.close(); lengths(); });
+    button('Cymbal Choke…', false, () => { menu.close(); choke(); });
     position();
     menu.querySelector('button')!.focus();
   });
