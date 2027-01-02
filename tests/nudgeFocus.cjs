@@ -85,6 +85,29 @@ async function check(browser) {
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await page.keyboard.up('ArrowRight');
   await expectBeat(1);
+
+  // Buttons, checkboxes and instrument names must not nudge the selected hit either.
+  for (const selector of ['#select-tool', '#snap', '#labels .instrument-name']) {
+    await page.locator(selector).first().focus();
+    assert.ok(await page.locator(selector).first().evaluate(el => document.activeElement === el), selector);
+    await page.keyboard.up('ArrowRight');
+    await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(() => clip.midi.notes.items.find(n => n.pitch === 42)?.startTick / Luna.TICKS_PER_BEAT), 1, selector);
+  }
+
+  // Hiding the page also forgets a press whose release never reached the add-on.
+  await canvas.focus();
+  await page.keyboard.down('ArrowLeft');
+  await expectBeat(0.75);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.keyboard.up('ArrowLeft');
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => clip.midi.notes.items.find(n => n.pitch === 42)?.startTick / Luna.TICKS_PER_BEAT), 0.5, 'visibilitychange');
 }
 
 chromium.launch({ executablePath: process.env.CHROME_PATH }).then(async browser => {

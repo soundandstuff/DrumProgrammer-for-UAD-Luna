@@ -8,7 +8,9 @@ It is updated whenever a release adds, changes or removes one.
 
 After you move a clip in LUNA, the host consumes Left/Right keydowns with or
 without Shift. Drum Programmer uses the keyup event to nudge selected hits
-or collapse and expand a focused group. A single press still works, but
+when the drum grid is focused, or to collapse and expand a focused group.
+Releasing an arrow key in another control does not nudge hits or toggle groups.
+A single press still works, but
 holding the key won't repeat the action until you reopen the session.
 Option+Left/Right is unaffected.
 

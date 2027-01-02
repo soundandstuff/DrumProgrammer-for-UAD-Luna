@@ -104,7 +104,8 @@ export function mountInstrumentLabels(labels: HTMLElement, adapter: LunaAdapter,
     toggle.setAttribute('aria-label', (group.collapsed ? 'Expand ' : 'Collapse ') + group.name);
     toggle.onclick = () => onCollapse(group, !group.collapsed);
     toggle.onkeydown = toggle.onkeyup = event => {
-      if (event.type === 'keyup' && !takeArrowRelease(event)) return;
+      if (event.type === 'keyup' && (!takeArrowRelease(event) ||
+          event.target !== toggle || document.activeElement !== toggle)) return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
       onCollapse(group, event.key === 'ArrowLeft');

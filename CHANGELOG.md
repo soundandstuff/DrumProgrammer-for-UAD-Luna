@@ -19,6 +19,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Left/Right keys with or without Shift work again for nudging hits and
   expanding or collapsing groups after a clip move in LUNA.
+  The release fallback only acts on the focused drum grid and group triangles,
+  and the first key press after switching windows works again.
   [Key repeat resumes when you reopen the session](docs/sdk-limitations.md#arrow-keys-after-moving-a-clip).
   A status message explains when a nudge is blocked.
 - Drum Programmer stops the entire edit if it would delete or unmute a hit
